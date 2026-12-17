@@ -44,7 +44,7 @@ from data_loader.hfd_sensor_sim import HFDSensorSim, interp_s_map, load_cube01  
 from data_loader.mmse import demosaic_then_mmse  # noqa: E402
 from data_loader.scenarios import (L_INTERP_RULE, has_naive, has_pixels, interp_error_e2, interp_then_mmse,  # noqa: E402
                                    load_consts, needs_consts, scenario_sha)
-from data_loader.sensor_config import CONFIG_PATH, SENSOR_DIR, load_config, training_sha  # noqa: E402
+from data_loader.sensor_config import CONFIG_PATH, SENSOR_DIR, check_prior_file, load_config, load_file_lists, training_sha  # noqa: E402
 from data_loader.sensor_forward import guidance_operator  # noqa: E402
 from data_loader.warmstart_paths import DATA_ROOT, PRIOR, file_sha256, git_head  # noqa: E402
 from model.diffusion_trainer import DiffusionTrainer  # noqa: E402
@@ -382,6 +382,8 @@ def run_eval(models, ds, loader, args, cfg, provenance, device):
                 git_head=git_head(), created=time.strftime('%Y-%m-%dT%H:%M:%S'),
                 seconds=time.time() - t0, seeds=list(range(K)), device=str(device),
                 batch_size=int(args.batch_size), limit_files=int(args.limit_files))
+    if getattr(ds, 'file_lists', None):
+        prov['file_lists'] = ds.file_lists
     if scen is not None:                         # Phase 3b keys, only on scenario records
         setting.update(scenario=scen, scenario_sha=scenario_sha(scen), R_sha256=ds.R_sha256,
                        state_indices=None if ds.state_indices is None else [int(i) for i in ds.state_indices],
@@ -420,6 +422,7 @@ def get_parser():
                     help=f'scenario constants (make_scenario_consts.py); default {SCENARIO_CONSTS}, read only by '
                          'poisson / saturation / quantisation')
     ap.add_argument('--subset', choices=['gate', 'ddpm'], default='gate')
+    ap.add_argument('--file_lists', default=None, help="Phase 3d: score the 'test' files of this json instead of --subset")
     ap.add_argument('--methods', nargs='+', choices=METHODS, default=None)
     ap.add_argument('--regress', default=None); ap.add_argument('--varhead', default=None)
     ap.add_argument('--regress_px', default=None, help='DT: the regressor trained with --pixel_scenario for this --scenario')
@@ -453,8 +456,14 @@ def main():
         ds = HFDSensorSim(args.data_root, 'test', cfg, device=args.sensor_device,
                           setting=dict(mode=args.mode, snr_db=args.snr_db), prior_path=args.prior, scenario=scen,
                           scenario_consts=load_consts(args.scenario_consts) if args.scenario_consts else None)
-    files = load_subset(args.data_root, 'files' if args.subset == 'gate' else 'ddpm1000_subset')
-    have = {os.path.abspath(f) for f in ds.img_list}
+    check_prior_file(cfg, args.prior)
+    if args.file_lists:
+        lists, info = load_file_lists(args.file_lists, args.data_root)
+        files, have = lists['test'], {os.path.abspath(f) for f in lists['test']}
+        ds.file_lists, args.subset = info, f"lists:{info['name']}"
+    else:
+        files = load_subset(args.data_root, 'files' if args.subset == 'gate' else 'ddpm1000_subset')
+        have = {os.path.abspath(f) for f in ds.img_list}
     missing = [f for f in files if os.path.abspath(f) not in have]
     if missing:
         raise ValueError(f'{len(missing)} of {len(files)} subset files are not in the test split, e.g. {missing[0]}')

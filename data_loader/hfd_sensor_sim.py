@@ -107,6 +107,7 @@ class HFDSensorSim(torch.utils.data.Dataset):
         self.epoch = 0
         self.collate_fn = sensor_collate_fn
         self.config_sha = training_sha(config)
+        self.file_lists = None                   # Phase 3d: dict(name, sha256) when img_list came from a file-list json
 
     def __len__(self):
         return len(self.img_list)
@@ -180,6 +181,8 @@ class HFDSensorSim(torch.utils.data.Dataset):
         extra = dict(sensor_config_sha=self.config_sha, s_floor01=c['s_floor01'], P_y=c['P_y'],
                      snr_floor_db=c['snr_floor_db'], family=c['family'], device_train=c.get('device_train'),
                      sensor_device=self.sensor['device'], R_sha256=self.R_sha256, seed_scheme=SEED_SCHEME)
+        if self.file_lists is not None:
+            extra['file_lists'] = self.file_lists
         if self.centre == 'interp':              # only these runs carry the keys; Phase 3 metas are unchanged
             extra.update(centre='interp', scenario=self.scenario, scenario_sha=scenario_sha(self.scenario),
                          train_snr_db=float(self.setting['snr_db']), s_table=self.s_table)

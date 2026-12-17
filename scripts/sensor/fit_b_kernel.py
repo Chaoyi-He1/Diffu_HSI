@@ -22,7 +22,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, REPO)
 from data_loader.hfd_residual import limit_worker_threads  # noqa: E402
 from data_loader.hfd_sensor_sim import HFDSensorSim  # noqa: E402
-from data_loader.sensor_config import CONFIG_PATH, SENSOR_DIR, load_config, training_sha  # noqa: E402
+from data_loader.sensor_config import CONFIG_PATH, SENSOR_DIR, check_prior_file, load_config, load_file_lists, training_sha  # noqa: E402
 from data_loader.sensor_forward import guidance_operator  # noqa: E402
 from data_loader.warmstart_paths import DATA_ROOT, PRIOR, SUBSET, git_head  # noqa: E402
 from model.diffusion_trainer import DiffusionTrainer  # noqa: E402
@@ -64,6 +64,7 @@ def get_parser():
     ap.add_argument('--device', default='cuda:0' if torch.cuda.is_available() else 'cpu')
     ap.add_argument('--data_root', default=DATA_ROOT); ap.add_argument('--prior', default=PRIOR)
     ap.add_argument('--subset', default=SUBSET)
+    ap.add_argument('--file_lists', default=None, help="Phase 3d: fit on the 'calibration' files of this json instead")
     return ap
 
 
@@ -93,11 +94,17 @@ def main(argv=None):
     models, prov = check_models(ns, cfg, device)
     trainer = DiffusionTrainer(device=device, n_timesteps=N_TIMESTEPS, loss_type='l1',
                                prediction_type=prov['uncond']['prediction_type'], snr_gamma=None)
+    check_prior_file(cfg, args.prior)
     files = calibration_files(args.subset, args.n_cubes)
     ds = HFDSensorSim(args.data_root, 'test', cfg, device=REF_DEVICE, setting=dict(mode=REF_MODE, snr_db=args.snr_db),
                       prior_path=args.prior)
     have = {os.path.abspath(f) for f in ds.img_list}
-    paths = [os.path.join(args.data_root, f) for f in files]
+    if args.file_lists:
+        lists, ds.file_lists = load_file_lists(args.file_lists, args.data_root)
+        paths = lists['calibration'][:args.n_cubes or None]; have = {os.path.abspath(f) for f in paths}
+        files = [os.path.relpath(f, args.data_root) for f in paths]
+    else:
+        paths = [os.path.join(args.data_root, f) for f in files]
     missing = [f for f in paths if os.path.abspath(f) not in have]
     if missing:
         raise ValueError(f'{len(missing)} calibration files are not in the test split, e.g. {missing[0]}')

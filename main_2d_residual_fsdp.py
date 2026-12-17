@@ -59,7 +59,7 @@ sys.path.insert(0, REPO)
 from data_loader.hfd_residual import HFDResidualData, limit_worker_threads, residual_collate_fn  # noqa: E402
 from data_loader.hfd_sensor_sim import HFDSensorSim  # noqa: E402
 from data_loader.scenarios import load_s_table  # noqa: E402
-from data_loader.sensor_config import load_config  # noqa: E402
+from data_loader.sensor_config import check_prior_file, load_config, load_file_lists  # noqa: E402
 from data_loader.sensor_model import DEVICES  # noqa: E402
 from data_loader.warmstart_paths import DATA_ROOT, PRIOR, RESULTS_ROOT, SPLIT_JSON, SUBSET, file_sha256, git_head  # noqa: E402,F401
 from data_loader.xr_cache import XRCachedData  # noqa: E402
@@ -103,6 +103,8 @@ def get_parser():
                     help='Phase 3c: train --mode regress_fam for this pixel-pattern setting of scripts/sensor/scenarios_3b.py '
                          '(needs --s_table)')
     ap.add_argument('--s_table', default='', help='Phase 3c: the setting\'s residual-scale table (make_pixel_s_table.py)')
+    ap.add_argument('--file_lists', default='',
+                    help='Phase 3d: train / monitor on the files of this json (make_drive_domain.py) in a sensor mode')
     ap.add_argument('--allow_other_train_device', action='store_true',
                     help="Phase 3: allow --sensor_device other than the config's device_train. Off by default: the "
                          "checkpoint's config sha hashes device_train, not the device actually used, so a model trained "
@@ -188,7 +190,13 @@ def make_datasets(args):
         kw = pixel_scenario_kwargs(args)
         train = HFDSensorSim(args.data_root, 'train', cfg, device=args.sensor_device, prior_path=args.prior, **kw)
         val = HFDSensorSim(args.data_root, 'test', cfg, device=args.sensor_device, prior_path=args.prior, **kw)
-        exclude_gate(val, args.data_root)
+        if getattr(args, 'file_lists', ''):      # Phase 3d: the lists name every training / monitoring file themselves
+            check_prior_file(cfg, args.prior)
+            lists, info = load_file_lists(args.file_lists, args.data_root, json.load(open(SUBSET))['files'])
+            train.img_list, val.img_list = lists['train'], lists['val']
+            train.file_lists = val.file_lists = info
+        else:
+            exclude_gate(val, args.data_root)
         if args.limit_files:
             train.img_list = train.img_list[:args.limit_files]; val.img_list = val.img_list[:max(8, args.limit_files // 8)]
         return train, val
@@ -248,6 +256,8 @@ def check_mode_args(args):
     if bool(pix) != bool(tab) or (pix and args.mode != 'regress_fam'):
         raise ValueError(f'--pixel_scenario and --s_table go together and need --mode regress_fam '
                          f'(got mode={args.mode!r}, pixel_scenario={pix!r}, s_table={tab!r})')
+    if getattr(args, 'file_lists', '') and (args.mode not in SENSOR_MODES or pix):
+        raise ValueError(f'--file_lists needs a sensor mode without --pixel_scenario (got mode={args.mode!r}, pixel_scenario={pix!r})')
     if (args.mode in XR_MODES) != bool(args.xr_cache):
         raise ValueError(f'--xr_cache is required by, and only allowed with, --mode {" / ".join(XR_MODES)} '
                          f'(got mode={args.mode!r}, xr_cache={args.xr_cache!r})')
@@ -396,9 +406,9 @@ def check_resume_meta(ck, args, sigma_d, prior_sha256, path='<checkpoint>', warn
 def check_resume_scenario(ck, train_ds, path='<checkpoint>'):
     """Refuse to resume across --pixel_scenario settings or scale tables (absent on both sides for every other run)."""
     meta, extra = ck.get('meta') or {}, train_ds.checkpoint_extra() if hasattr(train_ds, 'checkpoint_extra') else {}
-    bad = [k for k in ('centre', 'scenario_sha', 'train_snr_db', 's_table') if meta.get(k) != extra.get(k)]
+    bad = [k for k in ('centre', 'scenario_sha', 'train_snr_db', 's_table', 'file_lists') if meta.get(k) != extra.get(k)]
     if bad:
-        raise ValueError(f'checkpoint {path} does not match the current arguments: {bad} differ (another --pixel_scenario or --s_table)')
+        raise ValueError(f'checkpoint {path} does not match the current arguments: {bad} differ (another --pixel_scenario, --s_table or --file_lists)')
 
 
 def restore_training_state(ck, model, optimizer, scheduler, dist_ctx):
