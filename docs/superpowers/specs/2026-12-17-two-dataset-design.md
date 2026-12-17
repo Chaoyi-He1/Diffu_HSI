@@ -73,3 +73,11 @@ Let r(a, b) be the mean over cubes of log(RMSE_a / RMSE_b), with its clustered S
 
 One seed per network. V has few independent runs (36 for training, 12 for testing). V's "truth" contains the camera's own noise. Band
 placement is by index. Two datasets are a small widening; the result does not extend by itself to many datasets.
+
+## 7. Rulings
+
+1. (before training) While checking the built domain I computed the linear MMSE of the three priors on 40 V calibration patches and on 40
+   flower cubes that I took to be outside the test set. Two of those 40 flower cubes are test cubes and 11 are gate cubes. Only the linear
+   baseline was computed on them, nothing was chosen from it, and the design above did not change.
+2. (before training) The 50 V test patches come from 47 different images: some images had no unclipped patch left to pick, so the
+   cycling returned to others.
