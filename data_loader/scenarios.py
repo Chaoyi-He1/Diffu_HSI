@@ -188,6 +188,20 @@ def load_consts(path):
     return c
 
 
+S_TABLE_KEYS = ('scenario', 'scenario_sha', 'snr_db', 'measured', 'unmeasured')
+
+
+def load_s_table(path):
+    """The residual-scale table of scripts/sensor/make_pixel_s_table.py: RMS of x - centre per band (trainer scale) on the
+    measured and on the unmeasured pixels, with the setting it was measured for."""
+    with open(path) as f:
+        t = json.load(f)
+    missing = [k for k in S_TABLE_KEYS if k not in t]
+    if missing:
+        raise ValueError(f'{path}: the scale table is missing {missing}')
+    return t
+
+
 # ----------------------------------------------------------------------------- interpolation baseline (L_interp)
 def _rectilinear(measured):
     """(rows, cols) when the measured pixels are exactly a rectilinear grid with >= 2 rows and columns, else None."""

@@ -17,6 +17,9 @@ Mode regress (R, the one-step residual regressor): --mode regress --prediction_t
 Phase 3 sensor modes (data_loader/hfd_sensor_sim.py, dict batches, per-epoch measurement noise): --mode uncond | cond_fam |
   regress_fam | varhead_fam --ds 1 --sensor_config <config json> [--sensor_device device1|device2|ph5]; regress_fam and
   varhead_fam need --prediction_type direct, varhead_fam --loss_type nll.
+Phase 3c (spec 2026-12-17): --mode regress_fam --pixel_scenario stride_4_30 --s_table <json from
+  scripts/sensor/make_pixel_s_table.py> trains a regressor for one spatial down-sampling setting, around the interpolated
+  classical estimate instead of the per-pixel MMSE.
 Phase 2a (spec 2026-10-22, regressor-centred uncertainty diffusion; the centre cache from scripts/uq/build_xr_cache.py):
   half regressors: --mode regress ... --train_half 1|2 --split_json <split> (the split from scripts/uq/split_halves.py);
   --mode residual_reg --xr_cache <cache dir>: B around the cached regressor centre x_r, target (x - x_r) / sigma_r;
@@ -55,6 +58,7 @@ REPO = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, REPO)
 from data_loader.hfd_residual import HFDResidualData, limit_worker_threads, residual_collate_fn  # noqa: E402
 from data_loader.hfd_sensor_sim import HFDSensorSim  # noqa: E402
+from data_loader.scenarios import load_s_table  # noqa: E402
 from data_loader.sensor_config import load_config  # noqa: E402
 from data_loader.sensor_model import DEVICES  # noqa: E402
 from data_loader.warmstart_paths import DATA_ROOT, PRIOR, RESULTS_ROOT, SPLIT_JSON, SUBSET, file_sha256, git_head  # noqa: E402,F401
@@ -95,6 +99,10 @@ def get_parser():
     ap.add_argument('--sensor_config', default='',
                     help='Phase 3: sensor forward-model config json (required by, and only allowed with, the sensor modes)')
     ap.add_argument('--sensor_device', choices=list(DEVICES), default='device1', help='Phase 3: which measured sensor simulates y')
+    ap.add_argument('--pixel_scenario', default='',
+                    help='Phase 3c: train --mode regress_fam for this pixel-pattern setting of scripts/sensor/scenarios_3b.py '
+                         '(needs --s_table)')
+    ap.add_argument('--s_table', default='', help='Phase 3c: the setting\'s residual-scale table (make_pixel_s_table.py)')
     ap.add_argument('--allow_other_train_device', action='store_true',
                     help="Phase 3: allow --sensor_device other than the config's device_train. Off by default: the "
                          "checkpoint's config sha hashes device_train, not the device actually used, so a model trained "
@@ -157,14 +165,29 @@ def exclude_gate(val, data_root):
         f'(path-form mismatch?); refusing to monitor on gate cubes'
 
 
+def pixel_scenario_kwargs(args):
+    """HFDSensorSim's arguments for --pixel_scenario (none without it): the setting at its fixed SNR, the interpolation
+    centre and the scale table."""
+    name = getattr(args, 'pixel_scenario', '')
+    if not name:
+        return {}
+    from scripts.sensor.scenarios_3b import SCENARIOS
+    if name not in SCENARIOS:
+        raise ValueError(f'unknown --pixel_scenario {name!r}; expected one of {sorted(SCENARIOS)}')
+    s = SCENARIOS[name]
+    return dict(setting=dict(mode='sequential', snr_db=s['snr_db']), scenario=s['scenario'], centre='interp',
+                s_table=load_s_table(args.s_table))
+
+
 def make_datasets(args):
     """Sensor modes: HFDSensorSim train / val on --sensor_config (val keeps epoch 0: its family draws and noise are fixed,
     so the monitoring loss is comparable across epochs). Legacy modes: HFDResidualData, optionally a half and the XR cache."""
     if getattr(args, 'mode', None) in SENSOR_MODES:            # getattr: the monitoring scripts' namespace has no mode
         cfg = load_config(args.sensor_config)
         check_train_device(args, cfg)
-        train = HFDSensorSim(args.data_root, 'train', cfg, device=args.sensor_device, prior_path=args.prior)
-        val = HFDSensorSim(args.data_root, 'test', cfg, device=args.sensor_device, prior_path=args.prior)
+        kw = pixel_scenario_kwargs(args)
+        train = HFDSensorSim(args.data_root, 'train', cfg, device=args.sensor_device, prior_path=args.prior, **kw)
+        val = HFDSensorSim(args.data_root, 'test', cfg, device=args.sensor_device, prior_path=args.prior, **kw)
         exclude_gate(val, args.data_root)
         if args.limit_files:
             train.img_list = train.img_list[:args.limit_files]; val.img_list = val.img_list[:max(8, args.limit_files // 8)]
@@ -221,6 +244,10 @@ def check_mode_args(args):
                          f'(got mode={args.mode!r}, sensor_config={getattr(args, "sensor_config", "")!r})')
     if args.mode in SENSOR_MODES and args.d != 1:
         raise ValueError(f'--mode {args.mode} simulates a full-resolution sensor: it needs --ds 1, got --ds {args.d}')
+    pix, tab = getattr(args, 'pixel_scenario', ''), getattr(args, 's_table', '')
+    if bool(pix) != bool(tab) or (pix and args.mode != 'regress_fam'):
+        raise ValueError(f'--pixel_scenario and --s_table go together and need --mode regress_fam '
+                         f'(got mode={args.mode!r}, pixel_scenario={pix!r}, s_table={tab!r})')
     if (args.mode in XR_MODES) != bool(args.xr_cache):
         raise ValueError(f'--xr_cache is required by, and only allowed with, --mode {" / ".join(XR_MODES)} '
                          f'(got mode={args.mode!r}, xr_cache={args.xr_cache!r})')
@@ -364,6 +391,14 @@ def check_resume_meta(ck, args, sigma_d, prior_sha256, path='<checkpoint>', warn
         print(f'WARNING: checkpoint scheduler T_max={t_max} != --num_epochs {args.num_epochs}; '
               f'the cosine schedule keeps the checkpoint\'s T_max', flush=True)
     return True
+
+
+def check_resume_scenario(ck, train_ds, path='<checkpoint>'):
+    """Refuse to resume across --pixel_scenario settings or scale tables (absent on both sides for every other run)."""
+    meta, extra = ck.get('meta') or {}, train_ds.checkpoint_extra() if hasattr(train_ds, 'checkpoint_extra') else {}
+    bad = [k for k in ('centre', 'scenario_sha', 'train_snr_db', 's_table') if meta.get(k) != extra.get(k)]
+    if bad:
+        raise ValueError(f'checkpoint {path} does not match the current arguments: {bad} differ (another --pixel_scenario or --s_table)')
 
 
 def restore_training_state(ck, model, optimizer, scheduler, dist_ctx):
@@ -531,6 +566,7 @@ def build_everything(args, dist_ctx, device):
         sensor_sha = train_ds.checkpoint_extra()['sensor_config_sha'] if args.mode in SENSOR_MODES else None
         check_resume_meta(ck, args, train_ds.sigma_d, file_sha256(args.prior), path=resume_path, warn=dist_ctx.rank == 0,
                           cache_sha=cache_sha, sensor_sha=sensor_sha)
+        check_resume_scenario(ck, train_ds, resume_path)
         check_wallclock_budget(ck, args, resume_path)                    # before DONE / STOPPED are touched
         model.load_state_dict(ck['model_state_dict'], strict=True)          # before the wrap, on CPU
     model = wrap_fsdp(model, args, dist_ctx) if dist_ctx.enabled else model.to(device)

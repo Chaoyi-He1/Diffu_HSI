@@ -12,7 +12,8 @@ import torch
 from data_loader.HFD_dataset import HFD_data
 from data_loader.linear_estimate import expand_matrix, load_prior
 from data_loader.mmse import mmse_maps, mmse_maps_general
-from data_loader.scenarios import has_naive, has_pixels, measure_scenario, needs_consts, scenario_R, state_indices
+from data_loader.scenarios import (has_naive, has_pixels, interp_then_mmse, measure_scenario, needs_consts, scenario_R,
+                                   scenario_sha, state_indices)
 from data_loader.sensor_config import training_sha
 from data_loader.sensor_forward import measure, sigma_from_snr
 from data_loader.sensor_model import load_sensor
@@ -25,6 +26,7 @@ SCALAR_KEYS = ('sigma', 'snr_db', 'snapshot')
 # measured, the [H, W, 1] pixel flag, with a pixel pattern); sensor_collate_fn carries the ones the items hold
 EXTRA_MAP_KEYS = ('noise_var', 'y_naive', 'mask_naive', 'noise_var_naive', 'x0_hat_naive', 's_post_naive', 's_raw_naive',
                   'measured')
+CENTRES = ('mmse', 'interp')
 SEED_SCHEME = 'crc32(relpath)'     # the setting and noise rngs are keyed by the cube's file, not its img_list position
 
 
@@ -34,9 +36,18 @@ def load_cube01(path):
     return (g - g.min()) / (g.max() - g.min() + 1e-20)
 
 
+def interp_s_map(measured, s_table, floor):
+    """The interpolation centre's scale map [H, W, 64] float32 (trainer scale): s_table['measured'] on the measured pixels,
+    s_table['unmeasured'] elsewhere, floored. Training and sd_eval's DT both build it here."""
+    m = np.asarray(measured, bool)[..., None]
+    s = np.where(m, np.asarray(s_table['measured'], np.float64), np.asarray(s_table['unmeasured'], np.float64))
+    return np.maximum(s, floor).astype(np.float32)
+
+
 class HFDSensorSim(torch.utils.data.Dataset):
     def __init__(self, data_root, split, config, device='device1', setting=None, prior_path=PRIOR,
-                 eval_ratio=0.1, type='Flower', R_override=None, scenario=None, scenario_consts=None):
+                 eval_ratio=0.1, type='Flower', R_override=None, scenario=None, scenario_consts=None,
+                 centre='mmse', s_table=None):
         need = ('seed', 's_floor01', 'snr_floor_db', 'P_y', 'family')
         missing = [k for k in need if k not in config]
         if not missing:
@@ -56,6 +67,19 @@ class HFDSensorSim(torch.utils.data.Dataset):
                 raise ValueError('a scenario defines its own R; R_override is not allowed with it')
             if needs_consts(scenario) and scenario_consts is None:
                 raise ValueError(f"noise kind {scenario['noise']['kind']!r} needs the scenario constants (scenario_consts)")
+        # Phase 3c: centre 'interp' trains a regressor for a pixel pattern: the conditioning is L_interp_plain and the
+        # scale map of s_table (make_pixel_s_table.py; None only while that script measures it)
+        if centre not in CENTRES:
+            raise ValueError(f'unknown centre {centre!r}; expected one of {CENTRES}')
+        if centre == 'interp' and not (scenario is not None and has_pixels(scenario) and scenario['noise']['kind'] == 'gaussian'):
+            raise ValueError("centre 'interp' needs a scenario with a pixel pattern and Gaussian noise")
+        if s_table is not None:
+            if centre != 'interp':
+                raise ValueError("s_table is only read with centre 'interp'")
+            if s_table['scenario_sha'] != scenario_sha(scenario) or float(s_table['snr_db']) != float(setting['snr_db']):
+                raise ValueError(f"s_table was measured for {s_table['scenario']['name']!r} at {s_table['snr_db']} dB, not for "
+                                 f"{scenario['name']!r} at {setting['snr_db']} dB")
+        self.centre, self.s_table = centre, s_table
         self.data_root, self.prior_path, self.split, self.setting, self.config = \
             data_root, prior_path, split, setting, config
         self.scenario, self.scenario_consts = scenario, scenario_consts
@@ -131,8 +155,13 @@ class HFDSensorSim(torch.utils.data.Dataset):
         sigma = sigma_from_snr(snr, self.P_y)
         rng = np.random.default_rng([self.config['seed'] + 1, self.epoch, self.file_key(idx)])
         m = measure_scenario(x01, self.R, sigma, self.scenario, rng, self.scenario_consts)
-        x0_hat, s64 = mmse_maps_general(m['y'], m['mask'], m['noise_var'], self.R, self.prior, self.A)
         x = ((2.0 * x01 - 1.0) @ self.A.T).astype(np.float32)
+        if self.centre == 'interp':
+            x0_hat, s64 = interp_then_mmse(m['y'], m['measured'], self.R, self.prior, sigma, self.A, np.zeros(self.R.shape[1]))
+            if self.s_table is not None:
+                s64 = interp_s_map(m['measured'], self.s_table, 0.0)
+        else:
+            x0_hat, s64 = mmse_maps_general(m['y'], m['mask'], m['noise_var'], self.R, self.prior, self.A)
         out = dict(x=x, y=m['y'], x0_hat=np.asarray(x0_hat, np.float32),
                    s_post=np.maximum(s64, self.s_floor_tr).astype(np.float32), s_raw=np.asarray(s64, np.float32),
                    mask=m['mask'], sigma=np.float32(sigma), snr_db=np.float32(snr), snapshot=np.float32(0.0),
@@ -148,9 +177,13 @@ class HFDSensorSim(torch.utils.data.Dataset):
 
     def checkpoint_extra(self):
         c = self.config
-        return dict(sensor_config_sha=self.config_sha, s_floor01=c['s_floor01'], P_y=c['P_y'],
-                    snr_floor_db=c['snr_floor_db'], family=c['family'], device_train=c.get('device_train'),
-                    sensor_device=self.sensor['device'], R_sha256=self.R_sha256, seed_scheme=SEED_SCHEME)
+        extra = dict(sensor_config_sha=self.config_sha, s_floor01=c['s_floor01'], P_y=c['P_y'],
+                     snr_floor_db=c['snr_floor_db'], family=c['family'], device_train=c.get('device_train'),
+                     sensor_device=self.sensor['device'], R_sha256=self.R_sha256, seed_scheme=SEED_SCHEME)
+        if self.centre == 'interp':              # only these runs carry the keys; Phase 3 metas are unchanged
+            extra.update(centre='interp', scenario=self.scenario, scenario_sha=scenario_sha(self.scenario),
+                         train_snr_db=float(self.setting['snr_db']), s_table=self.s_table)
+        return extra
 
 
 def sensor_collate_fn(batch):

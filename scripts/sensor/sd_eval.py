@@ -22,6 +22,9 @@ on the first N_E2_CUBES calibration cubes, setting.e2_interp / e2_interp_files /
 condition with the scenario's R, its mask (when not all ones) and its per-element noise variance (non-Gaussian noise);
 --guidance dps is refused when that measurement is general (pixel pattern or non-Gaussian noise).
 
+Phase 3c (spec 2026-12-17): DT, with --regress_px, is the regressor trained for this very pixel setting, around the
+L_interp_plain estimate (main_2d_residual_fsdp.py --pixel_scenario); its scale map comes from the checkpoint's meta.
+
     python scripts/sensor/sd_eval.py --name b3_stride_4_30 --scenario stride_4_30 --regress <ckpt> --uncond <ckpt> \
         --b_kernel <kernel> --K 20 --pigdm_steps 50 --device cuda:0
 """
@@ -37,7 +40,7 @@ import torch
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
-from data_loader.hfd_sensor_sim import HFDSensorSim, load_cube01  # noqa: E402
+from data_loader.hfd_sensor_sim import HFDSensorSim, interp_s_map, load_cube01  # noqa: E402
 from data_loader.mmse import demosaic_then_mmse  # noqa: E402
 from data_loader.scenarios import (L_INTERP_RULE, has_naive, has_pixels, interp_error_e2, interp_then_mmse,  # noqa: E402
                                    load_consts, needs_consts, scenario_sha)
@@ -54,17 +57,17 @@ from scripts.sensor.scenarios_3b import SCENARIOS  # noqa: E402
 from scripts.uq.metrics import min_k_for  # noqa: E402
 from scripts.uq_eval import gaussian_metrics, point_metrics, sample_metrics  # noqa: E402
 
-METHODS = ('L', 'L_demosaic', 'L_naive', 'L_interp', 'L_interp_plain', 'D', 'D_naive', 'V', 'C', 'C1', 'B', 'Bp')
+METHODS = ('L', 'L_demosaic', 'L_naive', 'L_interp', 'L_interp_plain', 'D', 'D_naive', 'DT', 'V', 'C', 'C1', 'B', 'Bp')
 INTERP_METHODS = ('L_interp', 'L_interp_plain')  # L_interp_plain: the same interpolation with sigma^2 on every pixel (e2 = 0),
 #                                                  i.e. the per-pixel MMSE estimate interpolated over the image; opt-in only
 EVAL_DIR = os.path.join(SENSOR_DIR, 'eval')
-CKPT_FLAG = {'D': 'regress', 'D_naive': 'regress', 'V': 'varhead', 'C': 'cond', 'C1': 'cond', 'B': 'uncond', 'Bp': 'uncond'}
+CKPT_FLAG = {'D': 'regress', 'D_naive': 'regress', 'DT': 'regress_px', 'V': 'varhead', 'C': 'cond', 'C1': 'cond', 'B': 'uncond', 'Bp': 'uncond'}
 SHARED_MODEL = ('C1', 'Bp', 'D_naive')          # methods that reuse another method's model (C, B, D)
 NAIVE_METHODS = ('L_naive', 'D_naive')          # Phase 3b: non-Gaussian noise scenarios only
 SCENARIO_CONSTS = os.path.join(SENSOR_DIR, 'scenario_consts.json')
 N_E2_CUBES = 20                                 # L_interp: e2 from the first 20 calibration cubes, seed 0
 GUIDED = ('B', 'Bp')                            # both are scored on the same K guided draws
-FLAG_MODE = {'regress': 'regress_fam', 'varhead': 'varhead_fam', 'cond': 'cond_fam', 'uncond': 'uncond'}
+FLAG_MODE = {'regress': 'regress_fam', 'regress_px': 'regress_fam', 'varhead': 'varhead_fam', 'cond': 'cond_fam', 'uncond': 'uncond'}
 FLAG_ALLOWED_MODES = {**{f: (m,) for f, m in FLAG_MODE.items()}, 'uncond': ('uncond', 'uncond_tt')}   # B: either prior
 SAMPLED_FLAGS = ('cond', 'uncond')              # sampled on N_TIMESTEPS steps
 N_TIMESTEPS = 1000
@@ -138,7 +141,7 @@ def _resolve(args, snapshot, naive, pixels, gaussian):
         for m in NAIVE_METHODS:
             if m in args.methods and not naive:
                 raise ValueError(f'{m} needs a --scenario with non-Gaussian noise (poisson / saturation / quantisation)')
-        for m in INTERP_METHODS:
+        for m in INTERP_METHODS + ('DT',):
             if m in args.methods and not pixels:
                 raise ValueError(f'{m} needs a --scenario with a pixel pattern (dead / stride)')
             if m in args.methods and not gaussian:
@@ -148,7 +151,7 @@ def _resolve(args, snapshot, naive, pixels, gaussian):
     return [m for m in METHODS if m == 'L' or (m == 'L_demosaic' and snapshot)
             or (m == 'L_naive' and naive) or (m == 'L_interp' and pixels and gaussian)
             or (m in CKPT_FLAG and getattr(args, CKPT_FLAG[m], None) and (m != 'Bp' or getattr(args, 'b_kernel', None))
-                and (m != 'D_naive' or naive))]
+                and (m != 'D_naive' or naive) and (m != 'DT' or (pixels and gaussian)))]
 
 
 def ckpt_epoch(path):
@@ -184,6 +187,13 @@ def check_models(args, cfg, device):
         if allowed_pt and meta.get('prediction_type', 'v') not in allowed_pt:
             want = ' or '.join(repr(a) for a in allowed_pt)
             bad.append(f"prediction_type: checkpoint {meta.get('prediction_type')!r} vs required {want}")
+        if flag == 'regress_px':                 # trained for exactly this setting, around the interpolated estimate
+            want = dict(centre='interp', scenario_sha=scenario_sha(scenario_of(args)), train_snr_db=float(args.snr_db))
+            bad += [f'{k}: checkpoint {meta.get(k)!r} vs required {v!r}' for k, v in want.items() if meta.get(k) != v]
+            if not meta.get('s_table'):
+                bad.append('s_table: missing')
+        elif meta.get('centre', 'mmse') != 'mmse':
+            bad.append(f"centre: checkpoint {meta['centre']!r} (a --pixel_scenario regressor; pass it as --regress_px)")
         if bad:
             raise ValueError(f'--{flag} checkpoint {path} does not fit this evaluation: ' + '; '.join(bad))
         model = build_residual_model(meta['mode'], int(meta['base_channels']))
@@ -194,6 +204,8 @@ def check_models(args, cfg, device):
                 models[m] = model
         prov[flag] = dict(path=os.path.abspath(path), epoch=ckpt_epoch(path), sha256=file_sha256(path),
                           mode=meta.get('mode'), git_head=meta.get('git_head'))
+        if flag == 'regress_px':
+            prov[flag].update(s_table=meta['s_table'], scenario_sha=meta['scenario_sha'], train_snr_db=meta['train_snr_db'])
         if flag == 'uncond':
             prov[flag]['prediction_type'] = meta.get('prediction_type', 'v')
     return models, prov
@@ -316,6 +328,13 @@ def run_eval(models, ds, loader, args, cfg, provenance, device):
         if 'D_naive' in methods:
             cond_n = {'sensor': None, 'x0_hat': x0_hat_n, 's_post': s_post_n}
             _extend(acc, 'D_naive', point_metrics(compose(x0_hat_n, s_post_n, regress_forward(models['D'], cond_n)), x))
+        if 'DT' in methods:                      # the training item's centre and scale map (HFDSensorSim, centre 'interp')
+            xi, _ = _interp_baseline(batch, ds, sigma, np.zeros(ds.R.shape[1]))
+            tab, meas_px = provenance['regress_px']['s_table'], batch['measured'][:, 0].numpy() > 0.5
+            si = np.stack([interp_s_map(m, tab, ds.s_floor_tr).transpose(2, 0, 1) for m in meas_px])
+            xi, si = xi.to(device), torch.from_numpy(np.ascontiguousarray(si)).float().to(device)
+            cond_t = {'sensor': None, 'x0_hat': xi, 's_post': si}
+            _extend(acc, 'DT', point_metrics(compose(xi, si, regress_forward(models['DT'], cond_t)), x))
         if 'V' in methods:
             logvar = varhead_forward(models['V'], cond).clamp(*LOGVAR_RANGE)
             _extend(acc, 'V', gaussian_metrics(x0_hat, s_post * torch.exp(0.5 * logvar), x))
@@ -403,6 +422,7 @@ def get_parser():
     ap.add_argument('--subset', choices=['gate', 'ddpm'], default='gate')
     ap.add_argument('--methods', nargs='+', choices=METHODS, default=None)
     ap.add_argument('--regress', default=None); ap.add_argument('--varhead', default=None)
+    ap.add_argument('--regress_px', default=None, help='DT: the regressor trained with --pixel_scenario for this --scenario')
     ap.add_argument('--cond', default=None); ap.add_argument('--uncond', default=None)
     ap.add_argument('--K', type=int, default=32); ap.add_argument('--pigdm_steps', type=int, default=50)
     ap.add_argument('--guidance', choices=['pigdm', 'dps'], default='pigdm')
