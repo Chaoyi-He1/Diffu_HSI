@@ -81,3 +81,68 @@ placement is by index. Two datasets are a small widening; the result does not ex
    baseline was computed on them, nothing was chosen from it, and the design above did not change.
 2. (before training) The 50 V test patches come from 47 different images: some images had no unclipped patch left to pick, so the
    cycling returned to others.
+
+## 8. Addendum of 2026-12-18, after the results of §4: the centre control
+
+Written after `sensor/report__p3d_two_domains.json` existed and before either network of this addendum was trained. The user asked for
+this control on 2026-12-18.
+
+### 8.1 Why
+
+Q1's answer was no: the regressor trained on both domains is 4-46 % worse than the specialists, the diffusion prior trained on both is
+not. The results note leaves the cause open. The regressor's input is the linear MMSE estimate under one Gaussian prior and its target is
+the residual from it, scaled by that prior's posterior std. The pooled prior's estimate is itself 15-38 % (F) and 20-65 % (V) worse than
+the specialists'. So the loss may come (a) from the pooled centre and scale, a choice of parametrisation, or (b) from one network having
+to cover two domains.
+
+### 8.2 The two control networks
+
+| Name | Trained on | Prior (centre and scale map) |
+|---|---|---|
+| D_F\|P | F only: the Phase 3 loader's 9,000 training files, its 800 monitoring files | the pooled prior, `linear_prior_flower_drive.npz` with `config_flower_drive.json` |
+| D_V\|P | V only: `lists_drive.json` | the pooled prior |
+
+Everything else as D_V and D_M: network, L1 loss, optimiser, batch size, seed 42, 100 epochs, the code (the training files are unchanged
+since 27a0e15), the checkpoint with the lowest monitoring loss. No prior network is trained and B+ is not part of the control.
+
+### 8.3 Evaluation
+
+The 50 F test cubes and 50 V test patches of §4, the same five settings and the same noise. Records `p3d_PF_on_F_*_main` and
+`p3d_PV_on_V_*_main` (methods L and D). Integrity check: L in a control record must equal L in the joint model's record on that domain,
+cube by cube (same prior, same noise).
+
+Per cube, with rho(a, b) = log(RMSE_a / RMSE_b):
+
+- the total loss T = rho(D_M, D_specialist), known from §4;
+- the centre part C = rho(D_control, D_specialist): what the pooled centre costs when the data stay those of one domain;
+- the mixing part X = rho(D_M, D_control): what the second domain costs when the centre is already the pooled one. T = C + X.
+
+Per domain, each cube's C and T are averaged over the four device-1 SNRs. share = mean C / mean T, with a 95 % percentile interval from
+a cluster bootstrap (clusters as in §4, 10,000 resamples, seed 0).
+
+- **Mostly the centre:** the interval's lower end is above 0.5.
+- **Mostly the mixing:** the interval's upper end is below 0.5.
+- **Both:** otherwise.
+
+C and X per SNR and for device 2 at 30 dB are reported with clustered SEs, not judged. The report is written once
+(`sensor/report__p3d_centre_control.json`).
+
+### 8.4 Predictions
+
+1. Mostly the mixing on both domains (share below 0.5), with D_control / D_specialist at most 1.10 on F and 1.15 on V at every device-1
+   SNR. Reason: the pooled centre is a linear function of the same readings as the specialist's centre and keeps at least as much of
+   them (its prior is wider), so a network that sees one domain only can learn that domain's prior on top of it. The joint network has to
+   tell the domains apart from a noisy input as well.
+2. On both domains C is largest at 20 dB, where the prior matters most.
+
+My confidence is low: predictions 1 and 2 of §5, on this same question, both failed.
+
+What each outcome would mean. Mostly the centre: the Phase 3d result is about this regressor's parametrisation, and "widening the data
+favours diffusion" is not supported until a joint regressor with a better centre (a mixture prior, or none) has been tried. Mostly the
+mixing: the result stands as a property of the trained regressor at this size and seed.
+
+### 8.5 Limits
+
+One seed per network. The run-to-run variation of this recipe was not measured in Phase 3; the only repeat on record is the B-track's
+(1.962 against 1.952 % at seeds 42 and 43). D_F was trained at an earlier commit on another machine; D_V, D_M and both controls on the
+same code and machine. The control separates centre from mixing. It does not say which centre would work better.
