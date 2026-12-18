@@ -89,17 +89,14 @@ def free(gpu):
     return out.returncode == 0 and not out.stdout.strip()
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--gpus', type=int, nargs='+', required=True); ap.add_argument('--log_dir', required=True)
-    ap.add_argument('--poll', type=float, default=60); ap.add_argument('--list', action='store_true', help='print the jobs and exit')
-    a = ap.parse_args(argv)
-    todo = jobs()
-    if a.list:
-        for j in todo:
-            print(j['name'], 'done' if os.path.exists(j['out']) else 'ready' if all(map(os.path.exists, j['needs'])) else 'waiting')
-        return
-    os.makedirs(a.log_dir, exist_ok=True)
+def list_jobs(todo):
+    for j in todo:
+        print(j['name'], 'done' if os.path.exists(j['out']) else 'ready' if all(map(os.path.exists, j['needs'])) else 'waiting')
+
+
+def run_queue(todo, gpus, log_dir, poll=60):
+    """Run the jobs whose output does not exist yet; returns the names of the failed ones."""
+    os.makedirs(log_dir, exist_ok=True)
     env = dict(os.environ, OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1', NUMEXPR_NUM_THREADS='1')
     running, failed, todo = [], [], [j for j in todo if not os.path.exists(j['out'])]
     say = lambda m: print(time.strftime('%m-%d %H:%M:%S'), m, flush=True)
@@ -116,18 +113,33 @@ def main(argv=None):
                 continue
             g = None
             if j.get('gpu', True):
-                g = next((x for x in a.gpus if x not in [r['g'] for r in running] and free(x)), None)
+                g = next((x for x in gpus if x not in [r['g'] for r in running] and free(x)), None)
                 if g is None:
                     continue
             cmd = [sys.executable] + j['cmd'](g) + ([] if g is None else ['--device', f'cuda:{g}'])
-            log = open(os.path.join(a.log_dir, j['name'] + '.log'), 'w')
+            log = open(os.path.join(log_dir, j['name'] + '.log'), 'w')
             j.update(g=g, proc=subprocess.Popen(cmd, cwd=REPO, env=env, stdout=log, stderr=subprocess.STDOUT))
             todo.remove(j); running.append(j); say(f"started {j['name']} on {'the CPU' if g is None else f'GPU {g}'} (pid {j['proc'].pid})")
         if not running and failed and not any(all(map(os.path.exists, j['needs'])) for j in todo) and \
                 all(any(not os.path.exists(n) and RUNS not in n for n in j['needs']) for j in todo):
             break                                # what is left waits for a failed job
-        time.sleep(a.poll)
+        time.sleep(poll)
     say(f"queue ended; failed: {failed or 'none'}; not run: {[j['name'] for j in todo] or 'none'}")
+    return failed
+
+
+def get_parser(doc):
+    ap = argparse.ArgumentParser(description=doc.split('\n')[0])
+    ap.add_argument('--gpus', type=int, nargs='+', required=True); ap.add_argument('--log_dir', required=True)
+    ap.add_argument('--poll', type=float, default=60); ap.add_argument('--list', action='store_true', help='print the jobs and exit')
+    return ap
+
+
+def main(argv=None):
+    a = get_parser(__doc__).parse_args(argv)
+    if a.list:
+        return list_jobs(jobs())
+    run_queue(jobs(), a.gpus, a.log_dir, a.poll)
 
 
 if __name__ == '__main__':
