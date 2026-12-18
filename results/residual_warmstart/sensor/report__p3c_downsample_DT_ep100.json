@@ -1,0 +1,132 @@
+{
+ "spec": "docs/superpowers/specs/2026-12-17-noisy-downsampling-trained-regressor-design.md",
+ "suffix": "DT_ep100",
+ "rule": "DT - B+ on the B record's cubes; regression if diff + 2 SE_cluster < 0, diffusion if diff - 2 SE_cluster > 0, else tie",
+ "settings": {
+  "stride_4_60": {
+   "means": {
+    "DT": 2.342009673118591,
+    "L_interp_plain": 2.5773214316368103,
+    "D": 20.242798767089845,
+    "B": 3.6637056064605713,
+    "Bp": 3.6512122344970703
+   },
+   "means_gate": {
+    "DT": 2.266744738817215,
+    "L_interp_plain": 2.525644323825836,
+    "D": 20.59947011947632
+   },
+   "DT_vs_Bp": {
+    "diff": -1.309202561378479,
+    "se": 0.070251431310285,
+    "n_images": 45,
+    "ratio": 0.6414334535229194,
+    "wins": 50,
+    "n": 50
+   },
+   "DT_vs_interp": {
+    "diff": -0.235311758518219,
+    "se": 0.04793607202386098,
+    "n_images": 45,
+    "ratio": 0.9086991030184477,
+    "wins": 38,
+    "n": 50
+   },
+   "better": "regression",
+   "predicted_range": [
+    2.0,
+    2.4
+   ],
+   "in_predicted_range": true,
+   "DT_checkpoint": {
+    "path": "/mnt/hyperbolic1/chaoyihe/hsi_data/Diffu_HSI/results/residual_warmstart/runs/regress_fam_l1_stride_4_60_b64/checkpoint_epoch_100.pth",
+    "epoch": 100,
+    "sha256": "88fc253cc870fef7c6a612e323bad31187e169c23e1a08b48a9e42ea79fcb68f"
+   }
+  },
+  "stride_8_60": {
+   "means": {
+    "DT": 4.840574727058411,
+    "L_interp_plain": 4.770062093734741,
+    "D": 23.56127185821533,
+    "B": 5.789021649360657,
+    "Bp": 5.810260653495789
+   },
+   "means_gate": {
+    "DT": 4.894403830170631,
+    "L_interp_plain": 4.672088897228241,
+    "D": 23.54207651138306
+   },
+   "DT_vs_Bp": {
+    "diff": -0.9696859264373779,
+    "se": 0.09465311295806542,
+    "n_images": 45,
+    "ratio": 0.8331080162722203,
+    "wins": 45,
+    "n": 50
+   },
+   "DT_vs_interp": {
+    "diff": 0.07051263332366943,
+    "se": 0.1032965436544642,
+    "n_images": 45,
+    "ratio": 1.0147823302795753,
+    "wins": 21,
+    "n": 50
+   },
+   "better": "regression",
+   "predicted_range": [
+    4.2,
+    4.6
+   ],
+   "in_predicted_range": false,
+   "DT_checkpoint": {
+    "path": "/mnt/hyperbolic1/chaoyihe/hsi_data/Diffu_HSI/results/residual_warmstart/runs/regress_fam_l1_stride_8_60_b64/checkpoint_epoch_100.pth",
+    "epoch": 100,
+    "sha256": "584e97634887534e85a15840bca119fde6cf6cab87277226bca7b548610f4c67"
+   }
+  },
+  "stride_4_30": {
+   "means": {
+    "DT": 2.905262598991394,
+    "L_interp_plain": 4.380029640197754,
+    "D": 19.498679637908936,
+    "B": 3.9784580755233763,
+    "Bp": 3.9929385805130004
+   },
+   "means_gate": {
+    "DT": 2.8978292506933214,
+    "L_interp_plain": 4.402023265361786,
+    "D": 20.002326440811157
+   },
+   "DT_vs_Bp": {
+    "diff": -1.0876759815216064,
+    "se": 0.06590182859533271,
+    "n_images": 45,
+    "ratio": 0.7276001221682039,
+    "wins": 50,
+    "n": 50
+   },
+   "DT_vs_interp": {
+    "diff": -1.4747670412063598,
+    "se": 0.19857078334898112,
+    "n_images": 45,
+    "ratio": 0.6632974745943099,
+    "wins": 49,
+    "n": 50
+   },
+   "better": "regression",
+   "predicted_range": [
+    2.9,
+    3.7
+   ],
+   "in_predicted_range": true,
+   "DT_checkpoint": {
+    "path": "/mnt/hyperbolic1/chaoyihe/hsi_data/Diffu_HSI/results/residual_warmstart/runs/regress_fam_l1_stride_4_30_b64/checkpoint_epoch_100.pth",
+    "epoch": 100,
+    "sha256": "7ced837d57f28a9cfc03aee536aac73f13193bd1d7809b727858fcf9ea3ccc5c"
+   }
+  }
+ },
+ "git_head": "a12d11691a102ea20cde0be1ca05c86ff1377f04",
+ "created": "2026-12-18T02:32:41"
+}
