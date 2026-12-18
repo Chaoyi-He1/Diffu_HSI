@@ -25,7 +25,7 @@ trained on both (9,000 + 9,000 patches per epoch, no domain label).
 4. **As the single model for both** (Q3): B⁺ is better from 40 dB down on the flowers and from 30 dB down on HSI-Drive,
    and on device 2; at 60 dB the regressor ties on the flowers and is 18 % better on HSI-Drive.
 5. **Why the joint regressor loses was not separated** (§5): its starting point, the linear estimate under one pooled
-   Gaussian prior, is itself 15–68 % worse than under the specialists' priors.
+   Gaussian prior, is itself 15–65 % worse than under the specialists' priors.
 
 ## 2. The numbers
 
@@ -114,9 +114,9 @@ is about the optimum; the trained joint regressor is 4–46 % from its specialis
   better model moves up (F: 30 → 40 dB; V: 20 → 30 dB).
 - **Not shown: why.** The regressor does not see the readings directly. Its input is the linear MMSE estimate under one
   Gaussian prior, and its target is the residual from it. A single Gaussian fits the two-domain mixture badly: the
-  joint model's linear estimate is 15–37 % worse than the specialist's on F and 19–68 % worse on V at the four
-  device-1 SNRs (L columns above; geometric means of per-cube ratios 1.15–1.37 and 1.19–1.68), and the regressor
-  recovers only part of that. The diffusion prior has no
+  joint model's linear estimate is 15–38 % worse than the specialist's on F and 20–65 % worse on V at the four
+  device-1 SNRs (ratios of the mean errors in the L columns above; as geometric means of per-cube ratios 1.15–1.37
+  and 1.19–1.68), and the regressor recovers only part of that. The diffusion prior has no
   such centre. Two readings are open:
   (a) the loss comes from the pooled linear centre, a design choice that a different centre (a two-component mixture,
   or none) might remove; (b) one network of this size covers two domains less well as a regressor than as a denoiser.

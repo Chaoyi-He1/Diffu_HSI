@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phase 3c / 3d 结果</title>
+<meta name="claude:search" content="高光谱重建项目 Phase 3c 和 3d 的结果报告。比较专门训练的回归器和测量引导的扩散先验在带噪声空间降采样下的误差，以及在花数据集和 HSI-Drive 两个数据集上联合训练时各自损失多少。单栏长文，含三张图和若干数据表，另有实验前预测与实际结果的对照。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap">
+<style>
+/* Layout: one 900px reading column; each result is a panel-card figure with a caption, then its table (the Phase 3 page's style). */
+:root{
+  --bg:#f3f5f8; --panel:#ffffff; --panel-2:#eaeef4; --ink:#141a24; --ink-2:#475164; --muted:#5f6b7e;
+  --rule:#dbe1ea; --rule-strong:#a9b3c2;
+  --accent:#2a78d6; --accent-bg:#e2edfb; --s2:#eb6834; --s3:#1baf7a; --de:#a2aab7;
+  --good:#16733f; --good-bg:#dff2e6; --bad:#c43d3d; --bad-bg:#fbe4e4; --warn:#9a6700; --warn-bg:#fff1cc;
+  --sans:"IBM Plex Sans","Noto Sans SC",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono:"JetBrains Mono","Noto Sans SC",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --bg:#0e1218; --panel:#161b23; --panel-2:#1c222c; --ink:#e8ecf2; --ink-2:#b3bccb; --muted:#8893a4;
+    --rule:#29303b; --rule-strong:#4a5565;
+    --accent:#3987e5; --accent-bg:#162840; --s2:#d95926; --s3:#199e70; --de:#5e6778;
+    --good:#46b676; --good-bg:#15301f; --bad:#e66767; --bad-bg:#3b1b1b; --warn:#e2b84a; --warn-bg:#3a2f12;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#0e1218; --panel:#161b23; --panel-2:#1c222c; --ink:#e8ecf2; --ink-2:#b3bccb; --muted:#8893a4;
+  --rule:#29303b; --rule-strong:#4a5565;
+  --accent:#3987e5; --accent-bg:#162840; --s2:#d95926; --s3:#199e70; --de:#5e6778;
+  --good:#46b676; --good-bg:#15301f; --bad:#e66767; --bad-bg:#3b1b1b; --warn:#e2b84a; --warn-bg:#3a2f12;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:16px;line-height:1.7;padding:0 20px 72px;margin:0}
+main{max-width:900px;margin:0 auto}
+a{color:var(--accent)}
+a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+header{padding-block:48px 8px}
+.eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.08em;color:var(--muted)}
+h1{font-size:clamp(28px,5vw,40px);font-weight:700;line-height:1.2;letter-spacing:-.01em;margin:.3em 0 .4em;text-wrap:balance}
+.lede{font-size:17px;color:var(--ink-2);max-width:42em;margin:0}
+nav.toc{display:flex;flex-wrap:wrap;gap:8px;margin:22px 0 4px}
+nav.toc a{font-size:13px;color:var(--ink-2);text-decoration:none;border:1px solid var(--rule-strong);border-radius:999px;padding:3px 12px;background:var(--panel)}
+nav.toc a:hover{border-color:var(--accent);color:var(--accent)}
+section{padding-block:34px 4px;border-top:1px solid var(--rule);margin-top:28px}
+h2{font-size:26px;font-weight:700;line-height:1.25;margin:0 0 8px;text-wrap:balance}
+h3{font-size:19px;font-weight:600;margin:32px 0 4px;text-wrap:balance}
+p{margin:8px 0;max-width:44em}
+.lead{color:var(--ink-2)}
+figure{margin:18px 0 20px;background:var(--panel);border:1px solid var(--rule);border-radius:12px;padding:18px 18px 14px;min-width:0}
+figcaption{font-size:14px;color:var(--ink-2);margin-top:10px;max-width:48em;line-height:1.65}
+.charthead{font-size:15px;font-weight:600;margin:0 0 8px}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.scroll>svg{display:block;width:100%;min-width:640px;height:auto}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--ink-2);margin:0 0 10px}
+.legend i{display:inline-block;width:16px;height:3px;border-radius:2px;vertical-align:middle;margin-right:7px}
+.legend i.sq{width:11px;height:11px;border-radius:3px}
+.legend i.dash{height:0;border-top:2px dashed var(--muted);border-radius:0;background:none}
+svg text{font-family:var(--sans)}
+svg .ax{font-size:11.5px;fill:var(--muted)}
+svg .gl{font-size:13px;fill:var(--ink)}
+svg .pt{font-size:13px;font-weight:600;fill:var(--ink)}
+svg .v{font-family:var(--mono);font-size:12px;fill:var(--ink);font-variant-numeric:tabular-nums}
+svg .grid{stroke:var(--rule);stroke-width:1}
+svg .axis{stroke:var(--rule-strong);stroke-width:1}
+svg .ref{stroke:var(--muted);stroke-width:1.5;stroke-dasharray:6 4}
+svg .ln{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+svg .ln.dsh{stroke-dasharray:5 4}
+svg .eb{fill:none;stroke-width:1.5}
+svg .mk{stroke:var(--panel);stroke-width:2}
+svg .hit{fill:transparent;cursor:default;outline:none}
+svg .bg{fill:var(--panel-2);opacity:0}
+svg .grp:hover .bg,svg .grp:focus-within .bg{opacity:1}
+svg .xh{stroke:var(--rule-strong);stroke-width:1;opacity:0}
+svg .col:hover .xh,svg .col:focus-within .xh{opacity:1}
+#tip{position:fixed;z-index:10;pointer-events:none;background:var(--panel);color:var(--ink);border:1px solid var(--rule-strong);border-radius:8px;padding:8px 11px;font-size:13px;line-height:1.5;box-shadow:0 4px 14px rgba(0,0,0,.14);max-width:300px}
+#tip .th{font-size:12px;color:var(--muted);margin-bottom:3px}
+#tip .tr{display:flex;align-items:center;gap:8px;white-space:nowrap}
+#tip .tr i{display:inline-block;width:12px;height:3px;border-radius:2px;flex:none}
+#tip .tr b{font-family:var(--mono);font-weight:600}
+#tip .tr span{color:var(--ink-2)}
+.tbl{overflow-x:auto;margin:12px 0 6px}
+table.t{border-collapse:collapse;width:100%;font-size:14px;min-width:600px}
+table.t th{font-size:12.5px;font-weight:500;color:var(--muted);text-align:left;padding:6px 10px;border-bottom:1px solid var(--rule-strong);vertical-align:bottom}
+table.t td{padding:8px 10px;border-bottom:1px solid var(--rule);vertical-align:top}
+table.t td.num{font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+table.t tr:last-child td{border-bottom:0}
+table.t b{font-weight:700}
+.iv{color:var(--muted);font-size:12px;margin-left:4px}
+.vk{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-family:var(--sans)}
+.vk i{display:inline-block;width:9px;height:9px;border-radius:50%;flex:none}
+.pill{display:inline-flex;align-items:center;padding:1px 10px;border-radius:999px;font-size:12.5px;font-weight:700;white-space:nowrap;font-family:var(--sans)}
+.pill.ok{background:var(--good-bg);color:var(--good)}
+.pill.no{background:var(--bad-bg);color:var(--bad)}
+.pill.wn{background:var(--warn-bg);color:var(--warn)}
+.pill.nt{background:var(--panel-2);color:var(--ink-2);font-weight:600}
+.thm{background:var(--panel);border:1px solid var(--rule);border-left:4px solid var(--accent);border-radius:0 12px 12px 0;padding:12px 18px;margin:18px 0}
+.thm.warn{border-left-color:var(--warn)}
+.thm .lbl{font-family:var(--mono);font-size:12.5px;font-weight:700;letter-spacing:.04em;color:var(--accent);display:block;margin-bottom:2px}
+.thm.warn .lbl{color:var(--warn)}
+.thm p{max-width:none}
+.remark{border-left:3px solid var(--rule-strong);padding:2px 16px;margin:14px 0;color:var(--ink-2);font-size:15px}
+.remark b{color:var(--ink)}
+.gloss{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:6px 22px;margin:22px 0 4px;padding:16px 18px;background:var(--panel);border:1px solid var(--rule);border-radius:12px}
+.gloss h3{grid-column:1/-1;margin:0 0 4px;font-size:16px}
+.gloss div{font-size:14px;color:var(--ink-2);line-height:1.6;min-width:0}
+.gloss b{color:var(--ink);margin-right:8px;font-weight:600}
+ul.concl{padding-left:0;list-style:none;display:grid;gap:12px;margin:14px 0}
+ul.concl li{background:var(--panel);border:1px solid var(--rule);border-radius:12px;padding:12px 16px;min-width:0}
+ul.concl b{display:block;margin-bottom:2px}
+ul.concl .cost{display:block;margin-top:6px;font-size:13.5px;color:var(--muted)}
+ul.concl .cost b{display:inline;color:var(--ink-2);font-weight:600;margin-right:6px}
+ul.plain{margin:8px 0;padding-left:1.2em;max-width:44em}
+ul.plain li{margin:5px 0}
+code{font-family:var(--mono);font-size:.86em;background:var(--panel-2);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+details.data{margin-top:8px;font-size:13px}
+details.data summary{cursor:pointer;color:var(--muted)}
+details.data .tbl{margin-top:6px}
+details.data table.t{font-size:13px}
+footer{margin-top:40px;padding-top:18px;border-top:1px solid var(--rule);font-size:13px;color:var(--muted)}
+footer p{max-width:none}
+@media (max-width:520px){body{font-size:15.5px}h2{font-size:23px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="eyebrow">DIFFU_HSI · PHASE 3c / 3d · 2026-12-18</div>
+<h1>降采样和双数据集下，回归与扩散谁更好</h1>
+<p class="lede">两组实验的结果。第一组：带噪声的空间降采样下，为该设置专门训练的回归器和扩散谁更准。第二组：把花数据集和 HSI-Drive 合在一起训练一个模型时，回归器还够不够用。</p>
+<nav class="toc"><a href="#concl">结论</a><a href="#stride">带噪声的降采样</a><a href="#two">花 + HSI-Drive</a><a href="#pred">预测对照</a><a href="#limits">局限</a></nav>
+</header>
+
+<section id="concl">
+<h2>结论</h2>
+<ul class="concl">
+<li><b>带噪声的降采样：回归更好，三个设置全部如此。</b>专门训练的回归器比 B⁺ 低 1.20–1.40 个百分点，150 次逐 cube 比较赢了 149 次。
+<span class="cost"><b>条件</b>回归器每个设置要单独训练约 5.7 小时，而且事先知道降采样倍数和噪声大小。B⁺ 是同一个模型，不重训。</span></li>
+<li><b>一个回归器管两个数据集：比各自单独训练的差。</b>误差在花上高 4–25 %，在 HSI-Drive 上高 7–46 %，噪声大的时候差得更多。实验前登记的问题是一个回归器能否同时胜任，答案是否。</li>
+<li><b>同时训练的扩散先验基本不受影响。</b>B⁺ 的误差在花上变化 −3 % 到 +9 %，在 HSI-Drive 上 +2 % 到 +4 %，后者都在误差范围以内。</li>
+<li><b>所以数据变宽以后，扩散占优的范围变大。</b>花上从 40 dB 起扩散更好，单独训练时是从 30 dB 起。HSI-Drive 上从 30 dB 起，单独训练时只有 20 dB。60 dB 时回归仍不输：花上打平，HSI-Drive 上回归好 18 %。
+<span class="cost"><b>注意</b>这个变化全部来自回归器变差，扩散并没有变好。</span></li>
+<li><b>回归器为什么变差，还没有分清。</b>这个项目的回归器从一个线性估计出发，线性估计用单个高斯先验。两个数据集合成一个高斯以后，线性估计本身的误差就高了 15–65 %。是这个起点拖累了回归器，还是网络本身兼顾不了两个数据集，要靠一个对照实验来区分，现在还没有做。</li>
+<li><b>遇到没见过的数据集，两类模型都失效。</b>只在花上训练的模型用到 HSI-Drive 上，误差是专门模型的 4.0–5.5 倍，扩散和回归一样。B⁺ 的 90 % 区间只覆盖 29–46 % 的真值。扩散不用重训这一点，对传感器变化成立，对场景变化不成立。</li>
+<li><b>我的两条主要预测落空。</b>我预测联合回归器的损失不超过 5 %，实际最多 46 %。我还预测数据变宽不会改变两者的相对位置，实际 B⁺ 相对回归器的误差比降了 11 % 和 20 %。</li>
+</ul>
+<div class="gloss">
+<h3>用到的术语</h3>
+<div><b>RMSE</b>均方根误差，写成 [0, 1] 量程的百分比，越低越好。</div>
+<div><b>dB</b>信噪比。60 dB 接近无噪声，20 dB 噪声很强。</div>
+<div><b>回归器 D</b>一次前向直接输出光谱的网络。它的输入是线性估计，输出是对线性估计的修正。</div>
+<div><b>B⁺</b>无条件扩散先验，采样时用已知的测量算子引导，最后一步做高斯后验抽样。取 32 次抽样的平均。</div>
+<div><b>线性 L</b>高斯先验下的线性最小均方估计。它也是回归器的起点。</div>
+<div><b>DT</b>为某一个降采样设置专门训练的回归器。</div>
+<div><b>单独训练、联合训练</b>只在一个数据集上训练的模型，和在两个数据集上一起训练的模型。</div>
+<div><b>± SE</b>配对差的标准误，按源图像（花）或录制段（HSI-Drive）聚类。差别超过 2 SE 才算数。</div>
+<div><b>设备 2</b>另一台传感器，没有任何网络在它上面训练过。</div>
+</div>
+</section>
+
+<section id="stride">
+<h2>带噪声的空间降采样</h2>
+<p class="lead">降采样指只保留每 4×4 或 8×8 个像素里的一个读数。之前和 B⁺ 比较的回归器从没见过缺失像素，误差有 19–24 %，那个比较说明不了问题。这里为三个设置各训练一个回归器，三个设置就是 B⁺ 被评测过的那三个。</p>
+<figure>
+<p class="charthead">50 个测试 cube 的平均误差</p>
+<div class="legend"><span><i class="sq" style="background:var(--accent)"></i>回归器（为该设置训练）</span><span><i class="sq" style="background:var(--s2)"></i>B⁺（扩散，不重训）</span><span><i class="sq" style="background:var(--de)"></i>插值 + 线性</span></div>
+<div class="scroll"><svg viewBox="0 0 820 260" role="img" aria-label="RMSE（占量程的 %），越低越好"><line class="grid" x1="150.0" y1="6" x2="150.0" y2="216"/><text class="ax" x="150.0" y="232" text-anchor="middle">0</text><line class="grid" x1="251.0" y1="6" x2="251.0" y2="216"/><text class="ax" x="251.0" y="232" text-anchor="middle">1</text><line class="grid" x1="352.0" y1="6" x2="352.0" y2="216"/><text class="ax" x="352.0" y="232" text-anchor="middle">2</text><line class="grid" x1="453.0" y1="6" x2="453.0" y2="216"/><text class="ax" x="453.0" y="232" text-anchor="middle">3</text><line class="grid" x1="554.0" y1="6" x2="554.0" y2="216"/><text class="ax" x="554.0" y="232" text-anchor="middle">4</text><line class="grid" x1="655.0" y1="6" x2="655.0" y2="216"/><text class="ax" x="655.0" y="232" text-anchor="middle">5</text><line class="grid" x1="756.0" y1="6" x2="756.0" y2="216"/><text class="ax" x="756.0" y="232" text-anchor="middle">6</text><text class="ax" x="453.0" y="252" text-anchor="middle">RMSE（占量程的 %），越低越好</text><g class="grp"><rect class="bg" x="0" y="8" width="820" height="66" rx="6"/><text class="gl" x="138" y="45.5" text-anchor="end">降 4 倍 · 60 dB</text><path d="M150,18.0h223.5a4,4 0 0 1 4,4v6a4,4 0 0 1 -4,4H150Z" fill="var(--accent)"/><text class="v" x="384.5" y="29.2">2.25</text><path d="M150,34.0h364.8a4,4 0 0 1 4,4v6a4,4 0 0 1 -4,4H150Z" fill="var(--s2)"/><text class="v" x="525.8" y="45.2">3.65</text><path d="M150,50.0h256.3a4,4 0 0 1 4,4v6a4,4 0 0 1 -4,4H150Z" fill="var(--de)"/><text class="v" x="417.3" y="61.2">2.58</text><rect class="hit" x="0" y="6" width="820" height="70" tabindex="0" role="img" aria-label="降 4 倍 · 60 dB：回归器（为该设置训练） 2.25 %，B⁺（扩散，不重训） 3.65 %，插值 + 线性 2.58 %" data-tip="{&quot;h&quot;: &quot;降 4 倍 · 60 dB&quot;, &quot;r&quot;: [[&quot;--accent&quot;, &quot;回归器（为该设置训练）&quot;, &quot;2.252 %&quot;], [&quot;--s2&quot;, &quot;B⁺（扩散，不重训）&quot;, &quot;3.651 %&quot;], [&quot;--de&quot;, &quot;插值 + 线性&quot;, &quot;2.577 %&quot;]]}"/></g><g class="grp"><rect class="bg" x="0" y="78" width="820" height="66" rx="6"/><text class="gl" x="138" y="115.5" text-anchor="end">降 8 倍 · 60 dB</text><path d="M150,88.0h440.9a4,4 0 0 1 4,4v6a4,4 0 0 1 -4,4H150Z" fill="var(--accent)"/><text class="v" x="601.9" y="99.2">4.41</text><path d="M150,104.0h582.8a4,4 0 0 1 4,4v6a4,4 0 0 1 -4,4H150Z" fill="var(--s2)"/><text class="v" x="743.8" y="115.2">5.81</text><path d="M150,120.0h477.8a4,4 0 0 1 4,4v6a4,4 0 0 1 -4,4H150Z" fill="var(--de)"/><text class="v" x="638.8" y="131.2">4.77</text><rect class="hit" x="0" y="76" width="820" height="70" tabindex="0" role="img" aria-label="降 8 倍 · 60 dB：回归器（为该设置训练） 4.41 %，B⁺（扩散，不重训） 5.81 %，插值 + 线性 4.77 %" data-tip="{&quot;h&quot;: &quot;降 8 倍 · 60 dB&quot;, &quot;r&quot;: [[&quot;--accent&quot;, &quot;回归器（为该设置训练）&quot;, &quot;4.405 %&quot;], [&quot;--s2&quot;, &quot;B⁺（扩散，不重训）&quot;, &quot;5.810 %&quot;], [&quot;--de&quot;, &quot;插值 + 线性&quot;, &quot;4.770 %&quot;]]}"/></g><g class="grp"><rect class="bg" x="0" y="148" width="820" height="66" rx="6"/><text class="gl" x="138" y="185.5" text-anchor="end">降 4 倍 · 30 dB</text><path d="M150,158.0h277.9a4,4 0 0 1 4,4v6a4,4 0 0 1 -4,4H150Z" fill="var(--accent)"/><text class="v" x="438.9" y="169.2">2.79</text><path d="M150,174.0h399.3a4,4 0 0 1 4,4v6a4,4 0 0 1 -4,4H150Z" fill="var(--s2)"/><text class="v" x="560.3" y="185.2">3.99</text><path d="M150,190.0h438.4a4,4 0 0 1 4,4v6a4,4 0 0 1 -4,4H150Z" fill="var(--de)"/><text class="v" x="599.4" y="201.2">4.38</text><rect class="hit" x="0" y="146" width="820" height="70" tabindex="0" role="img" aria-label="降 4 倍 · 30 dB：回归器（为该设置训练） 2.79 %，B⁺（扩散，不重训） 3.99 %，插值 + 线性 4.38 %" data-tip="{&quot;h&quot;: &quot;降 4 倍 · 30 dB&quot;, &quot;r&quot;: [[&quot;--accent&quot;, &quot;回归器（为该设置训练）&quot;, &quot;2.791 %&quot;], [&quot;--s2&quot;, &quot;B⁺（扩散，不重训）&quot;, &quot;3.993 %&quot;], [&quot;--de&quot;, &quot;插值 + 线性&quot;, &quot;4.380 %&quot;]]}"/></g><line class="axis" x1="150" y1="6" x2="150" y2="216"/></svg></div>
+<figcaption>回归器用验证损失最低的那一轮。B⁺ 和插值是之前 Phase 3b 的记录，没有重跑，测的是同一批 cube 和同一份噪声。</figcaption>
+</figure>
+<div class="tbl"><table class="t"><thead><tr><th>设置</th><th>回归器 DT</th><th>B⁺</th><th>插值 + 线性</th><th>没见过缺失像素的回归器</th><th>DT − B⁺ ± SE</th><th>DT 获胜的 cube</th><th>判定</th></tr></thead><tbody><tr><td>降 4 倍 · 60 dB</td><td class="num"><b>2.252</b> <span class="iv">第 52 轮</span></td><td class="num">3.651</td><td class="num">2.577</td><td class="num">20.243</td><td class="num">−1.399 ± 0.067</td><td class="num">50 / 50</td><td><span class="vk"><i style="background:var(--accent)"></i>回归更好</span></td></tr><tr><td>降 8 倍 · 60 dB</td><td class="num"><b>4.405</b> <span class="iv">第 13 轮</span></td><td class="num">5.810</td><td class="num">4.770</td><td class="num">23.561</td><td class="num">−1.405 ± 0.088</td><td class="num">49 / 50</td><td><span class="vk"><i style="background:var(--accent)"></i>回归更好</span></td></tr><tr><td>降 4 倍 · 30 dB</td><td class="num"><b>2.791</b> <span class="iv">第 41 轮</span></td><td class="num">3.993</td><td class="num">4.380</td><td class="num">19.499</td><td class="num">−1.202 ± 0.060</td><td class="num">50 / 50</td><td><span class="vk"><i style="background:var(--accent)"></i>回归更好</span></td></tr></tbody></table></div>
+<p>降 4 倍、30 dB 是之前唯一对扩散有利的降采样结果：B⁺ 3.99 %，插值 4.38 %。专门训练的回归器做到 2.79 %。</p>
+<div class="remark"><b>这个比较不对称，实验前就写明了。</b>回归器每个设置单独训练，事先知道降采样倍数和噪声大小。B⁺ 在所有设置里是同一个先验，从没见过缺失像素，还能给出不确定性。所以结论是：在降采样上，扩散的好处是不用重训，代价是误差高 32–62 %。</div>
+<h3>对照：换成最后一轮</h3>
+<p>三个回归器都过拟合了：训练损失一直下降，验证损失中途转为上升。降 8 倍最明显，第 13 轮之后就开始上升。上面用的是验证损失最低的一轮，这是实验前定好的规则。换成第 100 轮的结果如下。</p>
+<div class="tbl"><table class="t"><thead><tr><th>设置</th><th>回归器 DT，第 100 轮</th><th>DT − B⁺ ± SE</th><th>判定</th><th>DT − 插值 ± SE</th></tr></thead><tbody><tr><td>降 4 倍 · 60 dB</td><td class="num">2.342</td><td class="num">−1.309 ± 0.070</td><td><span class="vk"><i style="background:var(--accent)"></i>回归更好</span></td><td class="num">−0.235 ± 0.048</td></tr><tr><td>降 8 倍 · 60 dB</td><td class="num">4.841</td><td class="num">−0.970 ± 0.095</td><td><span class="vk"><i style="background:var(--accent)"></i>回归更好</span></td><td class="num">+0.071 ± 0.103</td></tr><tr><td>降 4 倍 · 30 dB</td><td class="num">2.905</td><td class="num">−1.088 ± 0.066</td><td><span class="vk"><i style="background:var(--accent)"></i>回归更好</span></td><td class="num">−1.475 ± 0.199</td></tr></tbody></table></div>
+<p>对 B⁺ 的结论不变。但降 8 倍时，第 100 轮的回归器不再比插值好（+0.07 ± 0.10）。</p>
+</section>
+
+<section id="two">
+<h2>花 + HSI-Drive：一个模型管两个数据集</h2>
+<p class="lead">第二个数据集是 HSI-Drive v1.1：276 张行车场景的高光谱图像，切成 64×64 的块，按录制段划分训练和测试，测试用的录制段在训练里没有出现过。传感器和噪声都是仿真的，和花数据集用同一套。</p>
+<p>训练了三组模型，每组一个回归器和一个扩散先验，网络、损失、训练轮数都相同：只用花的（已有的 Phase 3 模型）、只用 HSI-Drive 的、两个数据集一起的。联合训练每轮各看 9,000 个样本，所以每个数据集被看到的次数和单独训练时一样。没有给任何模型数据集的标签。</p>
+
+<h3>联合训练让谁变差</h3>
+<figure>
+<p class="charthead">联合训练的误差 ÷ 单独训练的误差</p>
+<div class="legend"><span><i style="background:var(--accent)"></i>回归器 D</span><span><i style="background:var(--s2)"></i>扩散 B⁺</span></div>
+<div class="scroll"><svg viewBox="0 0 820 284" role="img" aria-label="联合训练的模型相对单独训练的模型的误差比，按信噪比"><text class="pt" x="48.0" y="20">花（50 个测试 cube）</text><line class="grid" x1="48.0" y1="205.4" x2="359.0" y2="205.4"/><text class="ax" x="40.0" y="209.4" text-anchor="end">1.0</text><line class="grid" x1="48.0" y1="148.3" x2="359.0" y2="148.3"/><text class="ax" x="40.0" y="152.3" text-anchor="end">1.2</text><line class="grid" x1="48.0" y1="91.1" x2="359.0" y2="91.1"/><text class="ax" x="40.0" y="95.1" text-anchor="end">1.4</text><line class="grid" x1="48.0" y1="34.0" x2="359.0" y2="34.0"/><text class="ax" x="40.0" y="38.0" text-anchor="end">1.6</text><line class="ref" x1="48.0" y1="205.4" x2="359.0" y2="205.4"/><text class="ax" x="365.0" y="218.4">1.00 无损失</text><text class="ax" x="86.9" y="251" text-anchor="middle">60</text><text class="ax" x="164.6" y="251" text-anchor="middle">40</text><text class="ax" x="242.4" y="251" text-anchor="middle">30</text><text class="ax" x="320.1" y="251" text-anchor="middle">20</text><text class="ax" x="203.5" y="272" text-anchor="middle">信噪比（dB），越往右噪声越大</text><polyline class="ln" stroke="var(--accent)" points="81.9,193.9 159.6,148.2 237.4,167.7 315.1,135.2"/><polyline class="ln" stroke="var(--s2)" points="91.9,179.6 169.6,210.3 247.4,215.0 325.1,189.0"/><path class="eb" stroke="var(--accent)" d="M81.9,203.5V184.1M77.9,203.5h8M77.9,184.1h8"/><path class="eb" stroke="var(--accent)" d="M159.6,161.9V133.9M155.6,161.9h8M155.6,133.9h8"/><path class="eb" stroke="var(--accent)" d="M237.4,175.9V159.3M233.4,175.9h8M233.4,159.3h8"/><path class="eb" stroke="var(--accent)" d="M315.1,145.7V124.5M311.1,145.7h8M311.1,124.5h8"/><circle class="mk" cx="81.9" cy="193.9" r="4.5" fill="var(--accent)"/><circle class="mk" cx="159.6" cy="148.2" r="4.5" fill="var(--accent)"/><circle class="mk" cx="237.4" cy="167.7" r="4.5" fill="var(--accent)"/><circle class="mk" cx="315.1" cy="135.2" r="4.5" fill="var(--accent)"/><text class="v" x="336.1" y="139.2">1.25</text><path class="eb" stroke="var(--s2)" d="M91.9,187.8V171.1M87.9,187.8h8M87.9,171.1h8"/><path class="eb" stroke="var(--s2)" d="M169.6,217.2V203.1M165.6,217.2h8M165.6,203.1h8"/><path class="eb" stroke="var(--s2)" d="M247.4,223.2V206.5M243.4,223.2h8M243.4,206.5h8"/><path class="eb" stroke="var(--s2)" d="M325.1,202.5V174.8M321.1,202.5h8M321.1,174.8h8"/><circle class="mk" cx="91.9" cy="179.6" r="4.5" fill="var(--s2)"/><circle class="mk" cx="169.6" cy="210.3" r="4.5" fill="var(--s2)"/><circle class="mk" cx="247.4" cy="215.0" r="4.5" fill="var(--s2)"/><circle class="mk" cx="325.1" cy="189.0" r="4.5" fill="var(--s2)"/><text class="v" x="336.1" y="193.0">1.06</text><g class="col"><line class="xh" x1="86.9" y1="34" x2="86.9" y2="234"/><rect class="hit" x="48.0" y="34" width="77.8" height="200" tabindex="0" role="img" aria-label="花 · 60 dB：回归器 D 1.04（1.01–1.07），扩散 B⁺ 1.09（1.06–1.12）" data-tip="{&quot;h&quot;: &quot;花 · 60 dB&quot;, &quot;r&quot;: [[&quot;--accent&quot;, &quot;回归器 D&quot;, &quot;1.04（1.01–1.07）&quot;], [&quot;--s2&quot;, &quot;扩散 B⁺&quot;, &quot;1.09（1.06–1.12）&quot;]]}"/></g><g class="col"><line class="xh" x1="164.6" y1="34" x2="164.6" y2="234"/><rect class="hit" x="125.8" y="34" width="77.8" height="200" tabindex="0" role="img" aria-label="花 · 40 dB：回归器 D 1.20（1.15–1.25），扩散 B⁺ 0.98（0.96–1.01）" data-tip="{&quot;h&quot;: &quot;花 · 40 dB&quot;, &quot;r&quot;: [[&quot;--accent&quot;, &quot;回归器 D&quot;, &quot;1.20（1.15–1.25）&quot;], [&quot;--s2&quot;, &quot;扩散 B⁺&quot;, &quot;0.98（0.96–1.01）&quot;]]}"/></g><g class="col"><line class="xh" x1="242.4" y1="34" x2="242.4" y2="234"/><rect class="hit" x="203.5" y="34" width="77.8" height="200" tabindex="0" role="img" aria-label="花 · 30 dB：回归器 D 1.13（1.10–1.16），扩散 B⁺ 0.97（0.94–1.00）" data-tip="{&quot;h&quot;: &quot;花 · 30 dB&quot;, &quot;r&quot;: [[&quot;--accent&quot;, &quot;回归器 D&quot;, &quot;1.13（1.10–1.16）&quot;], [&quot;--s2&quot;, &quot;扩散 B⁺&quot;, &quot;0.97（0.94–1.00）&quot;]]}"/></g><g class="col"><line class="xh" x1="320.1" y1="34" x2="320.1" y2="234"/><rect class="hit" x="281.2" y="34" width="77.8" height="200" tabindex="0" role="img" aria-label="花 · 20 dB：回归器 D 1.25（1.21–1.28），扩散 B⁺ 1.06（1.01–1.11）" data-tip="{&quot;h&quot;: &quot;花 · 20 dB&quot;, &quot;r&quot;: [[&quot;--accent&quot;, &quot;回归器 D&quot;, &quot;1.25（1.21–1.28）&quot;], [&quot;--s2&quot;, &quot;扩散 B⁺&quot;, &quot;1.06（1.01–1.11）&quot;]]}"/></g><text class="pt" x="439.0" y="20">HSI-Drive（50 个测试块）</text><line class="grid" x1="439.0" y1="205.4" x2="750.0" y2="205.4"/><text class="ax" x="431.0" y="209.4" text-anchor="end">1.0</text><line class="grid" x1="439.0" y1="148.3" x2="750.0" y2="148.3"/><text class="ax" x="431.0" y="152.3" text-anchor="end">1.2</text><line class="grid" x1="439.0" y1="91.1" x2="750.0" y2="91.1"/><text class="ax" x="431.0" y="95.1" text-anchor="end">1.4</text><line class="grid" x1="439.0" y1="34.0" x2="750.0" y2="34.0"/><text class="ax" x="431.0" y="38.0" text-anchor="end">1.6</text><line class="ref" x1="439.0" y1="205.4" x2="750.0" y2="205.4"/><text class="ax" x="756.0" y="218.4">1.00 无损失</text><text class="ax" x="477.9" y="251" text-anchor="middle">60</text><text class="ax" x="555.6" y="251" text-anchor="middle">40</text><text class="ax" x="633.4" y="251" text-anchor="middle">30</text><text class="ax" x="711.1" y="251" text-anchor="middle">20</text><text class="ax" x="594.5" y="272" text-anchor="middle">信噪比（dB），越往右噪声越大</text><polyline class="ln" stroke="var(--accent)" points="472.9,185.0 550.6,120.4 628.4,110.9 706.1,72.9"/><polyline class="ln" stroke="var(--s2)" points="482.9,199.8 560.6,193.9 638.4,194.7 716.1,197.6"/><path class="eb" stroke="var(--accent)" d="M472.9,198.5V171.0M468.9,198.5h8M468.9,171.0h8"/><path class="eb" stroke="var(--accent)" d="M550.6,143.6V95.6M546.6,143.6h8M546.6,95.6h8"/><path class="eb" stroke="var(--accent)" d="M628.4,133.9V86.3M624.4,133.9h8M624.4,86.3h8"/><path class="eb" stroke="var(--accent)" d="M706.1,98.6V45.6M702.1,98.6h8M702.1,45.6h8"/><circle class="mk" cx="472.9" cy="185.0" r="4.5" fill="var(--accent)"/><circle class="mk" cx="550.6" cy="120.4" r="4.5" fill="var(--accent)"/><circle class="mk" cx="628.4" cy="110.9" r="4.5" fill="var(--accent)"/><circle class="mk" cx="706.1" cy="72.9" r="4.5" fill="var(--accent)"/><text class="v" x="727.1" y="76.9">1.46</text><path class="eb" stroke="var(--s2)" d="M482.9,216.3V182.3M478.9,216.3h8M478.9,182.3h8"/><path class="eb" stroke="var(--s2)" d="M560.6,208.6V178.5M556.6,208.6h8M556.6,178.5h8"/><path class="eb" stroke="var(--s2)" d="M638.4,219.6V167.6M634.4,219.6h8M634.4,167.6h8"/><path class="eb" stroke="var(--s2)" d="M716.1,213.0V181.3M712.1,213.0h8M712.1,181.3h8"/><circle class="mk" cx="482.9" cy="199.8" r="4.5" fill="var(--s2)"/><circle class="mk" cx="560.6" cy="193.9" r="4.5" fill="var(--s2)"/><circle class="mk" cx="638.4" cy="194.7" r="4.5" fill="var(--s2)"/><circle class="mk" cx="716.1" cy="197.6" r="4.5" fill="var(--s2)"/><text class="v" x="727.1" y="201.6">1.03</text><g class="col"><line class="xh" x1="477.9" y1="34" x2="477.9" y2="234"/><rect class="hit" x="439.0" y="34" width="77.8" height="200" tabindex="0" role="img" aria-label="HSI-Drive · 60 dB：回归器 D 1.07（1.02–1.12），扩散 B⁺ 1.02（0.96–1.08）" data-tip="{&quot;h&quot;: &quot;HSI-Drive · 60 dB&quot;, &quot;r&quot;: [[&quot;--accent&quot;, &quot;回归器 D&quot;, &quot;1.07（1.02–1.12）&quot;], [&quot;--s2&quot;, &quot;扩散 B⁺&quot;, &quot;1.02（0.96–1.08）&quot;]]}"/></g><g class="col"><line class="xh" x1="555.6" y1="34" x2="555.6" y2="234"/><rect class="hit" x="516.8" y="34" width="77.8" height="200" tabindex="0" role="img" aria-label="HSI-Drive · 40 dB：回归器 D 1.30（1.22–1.38），扩散 B⁺ 1.04（0.99–1.09）" data-tip="{&quot;h&quot;: &quot;HSI-Drive · 40 dB&quot;, &quot;r&quot;: [[&quot;--accent&quot;, &quot;回归器 D&quot;, &quot;1.30（1.22–1.38）&quot;], [&quot;--s2&quot;, &quot;扩散 B⁺&quot;, &quot;1.04（0.99–1.09）&quot;]]}"/></g><g class="col"><line class="xh" x1="633.4" y1="34" x2="633.4" y2="234"/><rect class="hit" x="594.5" y="34" width="77.8" height="200" tabindex="0" role="img" aria-label="HSI-Drive · 30 dB：回归器 D 1.33（1.25–1.42），扩散 B⁺ 1.04（0.95–1.13）" data-tip="{&quot;h&quot;: &quot;HSI-Drive · 30 dB&quot;, &quot;r&quot;: [[&quot;--accent&quot;, &quot;回归器 D&quot;, &quot;1.33（1.25–1.42）&quot;], [&quot;--s2&quot;, &quot;扩散 B⁺&quot;, &quot;1.04（0.95–1.13）&quot;]]}"/></g><g class="col"><line class="xh" x1="711.1" y1="34" x2="711.1" y2="234"/><rect class="hit" x="672.2" y="34" width="77.8" height="200" tabindex="0" role="img" aria-label="HSI-Drive · 20 dB：回归器 D 1.46（1.37–1.56），扩散 B⁺ 1.03（0.97–1.08）" data-tip="{&quot;h&quot;: &quot;HSI-Drive · 20 dB&quot;, &quot;r&quot;: [[&quot;--accent&quot;, &quot;回归器 D&quot;, &quot;1.46（1.37–1.56）&quot;], [&quot;--s2&quot;, &quot;扩散 B⁺&quot;, &quot;1.03（0.97–1.08）&quot;]]}"/></g></svg></div>
+<figcaption>1.00 表示联合训练没有带来损失。竖线是 ±2 SE。回归器在两个数据集上都变差，HSI-Drive 上噪声越大越明显。B⁺ 都在 1.00 附近，偏离最大的是花上 60 dB 的 +9 %。</figcaption>
+<details class="data"><summary>图中的数值</summary><div class="tbl"><table class="t"><thead><tr><th>测试数据</th><th>设置</th><th>回归器 D</th><th>扩散 B⁺</th></tr></thead><tbody><tr><td>花</td><td>60 dB</td><td class="num">1.040 <span class="iv">1.01–1.07</span></td><td class="num">1.090 <span class="iv">1.06–1.12</span></td></tr><tr><td>花</td><td>40 dB</td><td class="num">1.200 <span class="iv">1.15–1.25</span></td><td class="num">0.983 <span class="iv">0.96–1.01</span></td></tr><tr><td>花</td><td>30 dB</td><td class="num">1.132 <span class="iv">1.10–1.16</span></td><td class="num">0.967 <span class="iv">0.94–1.00</span></td></tr><tr><td>花</td><td>20 dB</td><td class="num">1.246 <span class="iv">1.21–1.28</span></td><td class="num">1.058 <span class="iv">1.01–1.11</span></td></tr><tr><td>HSI-Drive</td><td>60 dB</td><td class="num">1.071 <span class="iv">1.02–1.12</span></td><td class="num">1.020 <span class="iv">0.96–1.08</span></td></tr><tr><td>HSI-Drive</td><td>40 dB</td><td class="num">1.298 <span class="iv">1.22–1.38</span></td><td class="num">1.040 <span class="iv">0.99–1.09</span></td></tr><tr><td>HSI-Drive</td><td>30 dB</td><td class="num">1.331 <span class="iv">1.25–1.42</span></td><td class="num">1.037 <span class="iv">0.95–1.13</span></td></tr><tr><td>HSI-Drive</td><td>20 dB</td><td class="num">1.464 <span class="iv">1.37–1.56</span></td><td class="num">1.027 <span class="iv">0.97–1.08</span></td></tr></tbody></table></div></details>
+</figure>
+<div class="tbl"><table class="t"><thead><tr><th>测试数据</th><th>设置</th><th>回归器：联合 ÷ 单独 <span class="iv">±2 SE 区间</span></th><th>一个回归器够用吗</th><th>B⁺：联合 ÷ 单独 <span class="iv">±2 SE 区间</span></th></tr></thead><tbody><tr><td>花</td><td>60 dB</td><td class="num">1.040 <span class="iv">1.01–1.07</span></td><td><span class="pill nt">未定</span></td><td class="num">1.090 <span class="iv">1.06–1.12</span></td></tr><tr><td>花</td><td>40 dB</td><td class="num">1.200 <span class="iv">1.15–1.25</span></td><td><span class="pill nt">否</span></td><td class="num">0.983 <span class="iv">0.96–1.01</span></td></tr><tr><td>花</td><td>30 dB</td><td class="num">1.132 <span class="iv">1.10–1.16</span></td><td><span class="pill nt">否</span></td><td class="num">0.967 <span class="iv">0.94–1.00</span></td></tr><tr><td>花</td><td>20 dB</td><td class="num">1.246 <span class="iv">1.21–1.28</span></td><td><span class="pill nt">否</span></td><td class="num">1.058 <span class="iv">1.01–1.11</span></td></tr><tr><td>花</td><td>设备 2 · 30 dB</td><td class="num">1.157 <span class="iv">1.12–1.20</span></td><td><span class="iv">仅报告</span></td><td class="num">0.924 <span class="iv">0.90–0.95</span></td></tr><tr><td>HSI-Drive</td><td>60 dB</td><td class="num">1.071 <span class="iv">1.02–1.12</span></td><td><span class="pill nt">未定</span></td><td class="num">1.020 <span class="iv">0.96–1.08</span></td></tr><tr><td>HSI-Drive</td><td>40 dB</td><td class="num">1.298 <span class="iv">1.22–1.38</span></td><td><span class="pill nt">否</span></td><td class="num">1.040 <span class="iv">0.99–1.09</span></td></tr><tr><td>HSI-Drive</td><td>30 dB</td><td class="num">1.331 <span class="iv">1.25–1.42</span></td><td><span class="pill nt">否</span></td><td class="num">1.037 <span class="iv">0.95–1.13</span></td></tr><tr><td>HSI-Drive</td><td>20 dB</td><td class="num">1.464 <span class="iv">1.37–1.56</span></td><td><span class="pill nt">否</span></td><td class="num">1.027 <span class="iv">0.97–1.08</span></td></tr><tr><td>HSI-Drive</td><td>设备 2 · 30 dB</td><td class="num">1.705 <span class="iv">1.55–1.88</span></td><td><span class="iv">仅报告</span></td><td class="num">1.079 <span class="iv">1.00–1.16</span></td></tr></tbody></table></div>
+<p>实验前定的规则：回归器的比值加 2 SE 不超过 1.05 才算够用，减 2 SE 仍超过 1.05 算不够用。八个格子里六个不够用，两个 60 dB 的格子未定，所以总的答案是否。</p>
+
+<h3>作为同一个模型，谁更好</h3>
+<figure>
+<p class="charthead">B⁺ 的误差 ÷ 回归器的误差</p>
+<div class="legend"><span><i class="dash" style="border-top-color:var(--de)"></i>单独训练的一对</span><span><i style="background:var(--s3)"></i>联合训练的一对</span></div>
+<div class="scroll"><svg viewBox="0 0 820 284" role="img" aria-label="B⁺ 误差除以回归器误差，单独训练和联合训练各一条线"><text class="pt" x="48.0" y="20">花（50 个测试 cube）</text><line class="grid" x1="48.0" y1="211.8" x2="359.0" y2="211.8"/><text class="ax" x="40.0" y="215.8" text-anchor="end">0.6</text><line class="grid" x1="48.0" y1="167.3" x2="359.0" y2="167.3"/><text class="ax" x="40.0" y="171.3" text-anchor="end">0.8</text><line class="grid" x1="48.0" y1="122.9" x2="359.0" y2="122.9"/><text class="ax" x="40.0" y="126.9" text-anchor="end">1.0</text><line class="grid" x1="48.0" y1="78.4" x2="359.0" y2="78.4"/><text class="ax" x="40.0" y="82.4" text-anchor="end">1.2</text><line class="grid" x1="48.0" y1="34.0" x2="359.0" y2="34.0"/><text class="ax" x="40.0" y="38.0" text-anchor="end">1.4</text><line class="ref" x1="48.0" y1="122.9" x2="359.0" y2="122.9"/><text class="ax" x="365.0" y="117.9">1.00 相同</text><text class="ax" x="86.9" y="251" text-anchor="middle">60</text><text class="ax" x="164.6" y="251" text-anchor="middle">40</text><text class="ax" x="242.4" y="251" text-anchor="middle">30</text><text class="ax" x="320.1" y="251" text-anchor="middle">20</text><text class="ax" x="203.5" y="272" text-anchor="middle">信噪比（dB），越往右噪声越大</text><polyline class="ln dsh" stroke="var(--de)" points="81.9,126.6 159.6,114.3 237.4,143.0 315.1,143.9"/><polyline class="ln" stroke="var(--s3)" points="91.9,116.0 169.6,156.1 247.4,172.5 325.1,174.3"/><path class="eb" stroke="var(--de)" d="M81.9,132.0V120.9M77.9,132.0h8M77.9,120.9h8"/><path class="eb" stroke="var(--de)" d="M159.6,120.9V107.6M155.6,120.9h8M155.6,107.6h8"/><path class="eb" stroke="var(--de)" d="M237.4,149.8V135.9M233.4,149.8h8M233.4,135.9h8"/><path class="eb" stroke="var(--de)" d="M315.1,155.3V131.9M311.1,155.3h8M311.1,131.9h8"/><circle class="mk" cx="81.9" cy="126.6" r="4.5" fill="var(--de)"/><circle class="mk" cx="159.6" cy="114.3" r="4.5" fill="var(--de)"/><circle class="mk" cx="237.4" cy="143.0" r="4.5" fill="var(--de)"/><circle class="mk" cx="315.1" cy="143.9" r="4.5" fill="var(--de)"/><text class="v" x="336.1" y="147.9">0.91</text><path class="eb" stroke="var(--s3)" d="M91.9,124.8V106.9M87.9,124.8h8M87.9,106.9h8"/><path class="eb" stroke="var(--s3)" d="M169.6,162.4V149.6M165.6,162.4h8M165.6,149.6h8"/><path class="eb" stroke="var(--s3)" d="M247.4,178.4V166.4M243.4,178.4h8M243.4,166.4h8"/><path class="eb" stroke="var(--s3)" d="M325.1,186.6V161.1M321.1,186.6h8M321.1,161.1h8"/><circle class="mk" cx="91.9" cy="116.0" r="4.5" fill="var(--s3)"/><circle class="mk" cx="169.6" cy="156.1" r="4.5" fill="var(--s3)"/><circle class="mk" cx="247.4" cy="172.5" r="4.5" fill="var(--s3)"/><circle class="mk" cx="325.1" cy="174.3" r="4.5" fill="var(--s3)"/><text class="v" x="336.1" y="178.3">0.77</text><g class="col"><line class="xh" x1="86.9" y1="34" x2="86.9" y2="234"/><rect class="hit" x="48.0" y="34" width="77.8" height="200" tabindex="0" role="img" aria-label="花 · 60 dB：单独训练的一对 0.98（0.96–1.01），联合训练的一对 1.03（0.99–1.07）" data-tip="{&quot;h&quot;: &quot;花 · 60 dB&quot;, &quot;r&quot;: [[&quot;--de&quot;, &quot;单独训练的一对&quot;, &quot;0.98（0.96–1.01）&quot;], [&quot;--s3&quot;, &quot;联合训练的一对&quot;, &quot;1.03（0.99–1.07）&quot;]]}"/></g><g class="col"><line class="xh" x1="164.6" y1="34" x2="164.6" y2="234"/><rect class="hit" x="125.8" y="34" width="77.8" height="200" tabindex="0" role="img" aria-label="花 · 40 dB：单独训练的一对 1.04（1.01–1.07），联合训练的一对 0.85（0.82–0.88）" data-tip="{&quot;h&quot;: &quot;花 · 40 dB&quot;, &quot;r&quot;: [[&quot;--de&quot;, &quot;单独训练的一对&quot;, &quot;1.04（1.01–1.07）&quot;], [&quot;--s3&quot;, &quot;联合训练的一对&quot;, &quot;0.85（0.82–0.88）&quot;]]}"/></g><g class="col"><line class="xh" x1="242.4" y1="34" x2="242.4" y2="234"/><rect class="hit" x="203.5" y="34" width="77.8" height="200" tabindex="0" role="img" aria-label="花 · 30 dB：单独训练的一对 0.91（0.88–0.94），联合训练的一对 0.78（0.75–0.80）" data-tip="{&quot;h&quot;: &quot;花 · 30 dB&quot;, &quot;r&quot;: [[&quot;--de&quot;, &quot;单独训练的一对&quot;, &quot;0.91（0.88–0.94）&quot;], [&quot;--s3&quot;, &quot;联合训练的一对&quot;, &quot;0.78（0.75–0.80）&quot;]]}"/></g><g class="col"><line class="xh" x1="320.1" y1="34" x2="320.1" y2="234"/><rect class="hit" x="281.2" y="34" width="77.8" height="200" tabindex="0" role="img" aria-label="花 · 20 dB：单独训练的一对 0.91（0.85–0.96），联合训练的一对 0.77（0.71–0.83）" data-tip="{&quot;h&quot;: &quot;花 · 20 dB&quot;, &quot;r&quot;: [[&quot;--de&quot;, &quot;单独训练的一对&quot;, &quot;0.91（0.85–0.96）&quot;], [&quot;--s3&quot;, &quot;联合训练的一对&quot;, &quot;0.77（0.71–0.83）&quot;]]}"/></g><text class="pt" x="439.0" y="20">HSI-Drive（50 个测试块）</text><line class="grid" x1="439.0" y1="211.8" x2="750.0" y2="211.8"/><text class="ax" x="431.0" y="215.8" text-anchor="end">0.6</text><line class="grid" x1="439.0" y1="167.3" x2="750.0" y2="167.3"/><text class="ax" x="431.0" y="171.3" text-anchor="end">0.8</text><line class="grid" x1="439.0" y1="122.9" x2="750.0" y2="122.9"/><text class="ax" x="431.0" y="126.9" text-anchor="end">1.0</text><line class="grid" x1="439.0" y1="78.4" x2="750.0" y2="78.4"/><text class="ax" x="431.0" y="82.4" text-anchor="end">1.2</text><line class="grid" x1="439.0" y1="34.0" x2="750.0" y2="34.0"/><text class="ax" x="431.0" y="38.0" text-anchor="end">1.4</text><line class="ref" x1="439.0" y1="122.9" x2="750.0" y2="122.9"/><text class="ax" x="756.0" y="117.9">1.00 相同</text><text class="ax" x="477.9" y="251" text-anchor="middle">60</text><text class="ax" x="555.6" y="251" text-anchor="middle">40</text><text class="ax" x="633.4" y="251" text-anchor="middle">30</text><text class="ax" x="711.1" y="251" text-anchor="middle">20</text><text class="ax" x="594.5" y="272" text-anchor="middle">信噪比（dB），越往右噪声越大</text><polyline class="ln dsh" stroke="var(--de)" points="472.9,68.6 550.6,81.8 628.4,99.0 706.1,144.5"/><polyline class="ln" stroke="var(--s3)" points="482.9,82.0 560.6,134.0 638.4,153.3 716.1,204.3"/><path class="eb" stroke="var(--de)" d="M472.9,83.7V52.7M468.9,83.7h8M468.9,52.7h8"/><path class="eb" stroke="var(--de)" d="M550.6,95.4V67.5M546.6,95.4h8M546.6,67.5h8"/><path class="eb" stroke="var(--de)" d="M628.4,115.0V81.8M624.4,115.0h8M624.4,81.8h8"/><path class="eb" stroke="var(--de)" d="M706.1,158.8V129.0M702.1,158.8h8M702.1,129.0h8"/><circle class="mk" cx="472.9" cy="68.6" r="4.5" fill="var(--de)"/><circle class="mk" cx="550.6" cy="81.8" r="4.5" fill="var(--de)"/><circle class="mk" cx="628.4" cy="99.0" r="4.5" fill="var(--de)"/><circle class="mk" cx="706.1" cy="144.5" r="4.5" fill="var(--de)"/><text class="v" x="727.1" y="148.5">0.90</text><path class="eb" stroke="var(--s3)" d="M482.9,97.6V65.3M478.9,97.6h8M478.9,65.3h8"/><path class="eb" stroke="var(--s3)" d="M560.6,146.9V120.4M556.6,146.9h8M556.6,120.4h8"/><path class="eb" stroke="var(--s3)" d="M638.4,170.3V134.6M634.4,170.3h8M634.4,134.6h8"/><path class="eb" stroke="var(--s3)" d="M716.1,216.2V191.2M712.1,216.2h8M712.1,191.2h8"/><circle class="mk" cx="482.9" cy="82.0" r="4.5" fill="var(--s3)"/><circle class="mk" cx="560.6" cy="134.0" r="4.5" fill="var(--s3)"/><circle class="mk" cx="638.4" cy="153.3" r="4.5" fill="var(--s3)"/><circle class="mk" cx="716.1" cy="204.3" r="4.5" fill="var(--s3)"/><text class="v" x="727.1" y="208.3">0.63</text><g class="col"><line class="xh" x1="477.9" y1="34" x2="477.9" y2="234"/><rect class="hit" x="439.0" y="34" width="77.8" height="200" tabindex="0" role="img" aria-label="HSI-Drive · 60 dB：单独训练的一对 1.24（1.18–1.32），联合训练的一对 1.18（1.11–1.26）" data-tip="{&quot;h&quot;: &quot;HSI-Drive · 60 dB&quot;, &quot;r&quot;: [[&quot;--de&quot;, &quot;单独训练的一对&quot;, &quot;1.24（1.18–1.32）&quot;], [&quot;--s3&quot;, &quot;联合训练的一对&quot;, &quot;1.18（1.11–1.26）&quot;]]}"/></g><g class="col"><line class="xh" x1="555.6" y1="34" x2="555.6" y2="234"/><rect class="hit" x="516.8" y="34" width="77.8" height="200" tabindex="0" role="img" aria-label="HSI-Drive · 40 dB：单独训练的一对 1.18（1.12–1.25），联合训练的一对 0.95（0.89–1.01）" data-tip="{&quot;h&quot;: &quot;HSI-Drive · 40 dB&quot;, &quot;r&quot;: [[&quot;--de&quot;, &quot;单独训练的一对&quot;, &quot;1.18（1.12–1.25）&quot;], [&quot;--s3&quot;, &quot;联合训练的一对&quot;, &quot;0.95（0.89–1.01）&quot;]]}"/></g><g class="col"><line class="xh" x1="633.4" y1="34" x2="633.4" y2="234"/><rect class="hit" x="594.5" y="34" width="77.8" height="200" tabindex="0" role="img" aria-label="HSI-Drive · 30 dB：单独训练的一对 1.11（1.04–1.19），联合训练的一对 0.86（0.79–0.95）" data-tip="{&quot;h&quot;: &quot;HSI-Drive · 30 dB&quot;, &quot;r&quot;: [[&quot;--de&quot;, &quot;单独训练的一对&quot;, &quot;1.11（1.04–1.19）&quot;], [&quot;--s3&quot;, &quot;联合训练的一对&quot;, &quot;0.86（0.79–0.95）&quot;]]}"/></g><g class="col"><line class="xh" x1="711.1" y1="34" x2="711.1" y2="234"/><rect class="hit" x="672.2" y="34" width="77.8" height="200" tabindex="0" role="img" aria-label="HSI-Drive · 20 dB：单独训练的一对 0.90（0.84–0.97），联合训练的一对 0.63（0.58–0.69）" data-tip="{&quot;h&quot;: &quot;HSI-Drive · 20 dB&quot;, &quot;r&quot;: [[&quot;--de&quot;, &quot;单独训练的一对&quot;, &quot;0.90（0.84–0.97）&quot;], [&quot;--s3&quot;, &quot;联合训练的一对&quot;, &quot;0.63（0.58–0.69）&quot;]]}"/></g></svg></div>
+<figcaption>低于 1.00 是扩散更好，高于 1.00 是回归更好。竖线是 ±2 SE。联合训练的线整体低于单独训练的线，也就是扩散的相对位置变好了。</figcaption>
+<details class="data"><summary>图中的数值</summary><div class="tbl"><table class="t"><thead><tr><th>测试数据</th><th>设置</th><th>单独训练的一对</th><th>联合训练的一对</th></tr></thead><tbody><tr><td>花</td><td>60 dB</td><td class="num">0.984 <span class="iv">0.96–1.01</span></td><td class="num">1.031 <span class="iv">0.99–1.07</span></td></tr><tr><td>花</td><td>40 dB</td><td class="num">1.039 <span class="iv">1.01–1.07</span></td><td class="num">0.850 <span class="iv">0.82–0.88</span></td></tr><tr><td>花</td><td>30 dB</td><td class="num">0.910 <span class="iv">0.88–0.94</span></td><td class="num">0.777 <span class="iv">0.75–0.80</span></td></tr><tr><td>花</td><td>20 dB</td><td class="num">0.905 <span class="iv">0.85–0.96</span></td><td class="num">0.769 <span class="iv">0.71–0.83</span></td></tr><tr><td>HSI-Drive</td><td>60 dB</td><td class="num">1.244 <span class="iv">1.18–1.32</span></td><td class="num">1.184 <span class="iv">1.11–1.26</span></td></tr><tr><td>HSI-Drive</td><td>40 dB</td><td class="num">1.185 <span class="iv">1.12–1.25</span></td><td class="num">0.950 <span class="iv">0.89–1.01</span></td></tr><tr><td>HSI-Drive</td><td>30 dB</td><td class="num">1.108 <span class="iv">1.04–1.19</span></td><td class="num">0.863 <span class="iv">0.79–0.95</span></td></tr><tr><td>HSI-Drive</td><td>20 dB</td><td class="num">0.903 <span class="iv">0.84–0.97</span></td><td class="num">0.634 <span class="iv">0.58–0.69</span></td></tr></tbody></table></div></details>
+</figure>
+<div class="tbl"><table class="t"><thead><tr><th>测试数据</th><th>设置</th><th>单独训练：B⁺ ÷ D <span class="iv">±2 SE 区间</span></th><th>单独训练时</th><th>联合训练：B⁺ ÷ D <span class="iv">±2 SE 区间</span></th><th>联合训练时</th></tr></thead><tbody><tr><td>花</td><td>60 dB</td><td class="num">0.984 <span class="iv">0.96–1.01</span></td><td><span class="vk"><i style="background:var(--de)"></i>打平</span></td><td class="num">1.031 <span class="iv">0.99–1.07</span></td><td><span class="vk"><i style="background:var(--de)"></i>打平</span></td></tr><tr><td>花</td><td>40 dB</td><td class="num">1.039 <span class="iv">1.01–1.07</span></td><td><span class="vk"><i style="background:var(--accent)"></i>回归更好</span></td><td class="num">0.850 <span class="iv">0.82–0.88</span></td><td><span class="vk"><i style="background:var(--s2)"></i>扩散更好</span></td></tr><tr><td>花</td><td>30 dB</td><td class="num">0.910 <span class="iv">0.88–0.94</span></td><td><span class="vk"><i style="background:var(--s2)"></i>扩散更好</span></td><td class="num">0.777 <span class="iv">0.75–0.80</span></td><td><span class="vk"><i style="background:var(--s2)"></i>扩散更好</span></td></tr><tr><td>花</td><td>20 dB</td><td class="num">0.905 <span class="iv">0.85–0.96</span></td><td><span class="vk"><i style="background:var(--s2)"></i>扩散更好</span></td><td class="num">0.769 <span class="iv">0.71–0.83</span></td><td><span class="vk"><i style="background:var(--s2)"></i>扩散更好</span></td></tr><tr><td>花</td><td>设备 2 · 30 dB</td><td class="num">0.632 <span class="iv">0.58–0.68</span></td><td><span class="vk"><i style="background:var(--s2)"></i>扩散更好</span></td><td class="num">0.505 <span class="iv">0.47–0.55</span></td><td><span class="vk"><i style="background:var(--s2)"></i>扩散更好</span></td></tr><tr><td>HSI-Drive</td><td>60 dB</td><td class="num">1.244 <span class="iv">1.18–1.32</span></td><td><span class="vk"><i style="background:var(--accent)"></i>回归更好</span></td><td class="num">1.184 <span class="iv">1.11–1.26</span></td><td><span class="vk"><i style="background:var(--accent)"></i>回归更好</span></td></tr><tr><td>HSI-Drive</td><td>40 dB</td><td class="num">1.185 <span class="iv">1.12–1.25</span></td><td><span class="vk"><i style="background:var(--accent)"></i>回归更好</span></td><td class="num">0.950 <span class="iv">0.89–1.01</span></td><td><span class="vk"><i style="background:var(--de)"></i>打平</span></td></tr><tr><td>HSI-Drive</td><td>30 dB</td><td class="num">1.108 <span class="iv">1.04–1.19</span></td><td><span class="vk"><i style="background:var(--accent)"></i>回归更好</span></td><td class="num">0.863 <span class="iv">0.79–0.95</span></td><td><span class="vk"><i style="background:var(--s2)"></i>扩散更好</span></td></tr><tr><td>HSI-Drive</td><td>20 dB</td><td class="num">0.903 <span class="iv">0.84–0.97</span></td><td><span class="vk"><i style="background:var(--s2)"></i>扩散更好</span></td><td class="num">0.634 <span class="iv">0.58–0.69</span></td><td><span class="vk"><i style="background:var(--s2)"></i>扩散更好</span></td></tr><tr><td>HSI-Drive</td><td>设备 2 · 30 dB</td><td class="num">0.884 <span class="iv">0.81–0.97</span></td><td><span class="vk"><i style="background:var(--s2)"></i>扩散更好</span></td><td class="num">0.560 <span class="iv">0.49–0.64</span></td><td><span class="vk"><i style="background:var(--s2)"></i>扩散更好</span></td></tr></tbody></table></div>
+<p>单独看 HSI-Drive，回归器一直到 30 dB 都比扩散好，这和花上不一样（花上 60 dB 打平，40 dB 回归略好）。联合训练以后，两个数据集上扩散开始占优的信噪比都上移了一档。</p>
+<div class="thm"><span class="lbl">实验前登记的第二个问题</span>
+<p>数据变宽是否对扩散有利？量的是 B⁺ ÷ D 从单独训练到联合训练的变化，四个信噪比取平均。</p>
+<div class="tbl"><table class="t"><thead><tr><th>测试数据</th><th>B⁺ ÷ D 的变化 <span class="iv">±2 SE 区间</span></th><th>即</th><th>其中回归器误差变化</th><th>其中 B⁺ 误差变化</th></tr></thead><tbody><tr><td>花</td><td class="num">0.888 <span class="iv">0.86–0.92</span></td><td class="num">−11 %</td><td class="num">+15 %</td><td class="num">+2 %</td></tr><tr><td>HSI-Drive</td><td class="num">0.804 <span class="iv">0.75–0.86</span></td><td class="num">−20 %</td><td class="num">+28 %</td><td class="num">+3 %</td></tr></tbody></table></div>
+<p>两个数据集上都是扩散得益。分开看，几乎全部来自回归器误差变大，B⁺ 的误差只变了 2–3 %。</p></div>
+<details class="data"><summary>全部误差（RMSE，%）</summary><div class="tbl"><table class="t"><thead><tr><th>测试数据</th><th>设置</th><th>单独：线性 L</th><th>单独：回归器 D</th><th>单独：B⁺</th><th>单独：B⁺ 90 % 覆盖</th><th>联合：线性 L</th><th>联合：回归器 D</th><th>联合：B⁺</th><th>联合：B⁺ 90 % 覆盖</th></tr></thead><tbody><tr><td>花</td><td>60 dB</td><td class="num">1.074</td><td class="num">1.055</td><td class="num">1.039</td><td class="num">0.89</td><td class="num">1.282</td><td class="num">1.095</td><td class="num">1.132</td><td class="num">0.93</td></tr><tr><td>花</td><td>40 dB</td><td class="num">2.604</td><td class="num">1.815</td><td class="num">1.868</td><td class="num">0.92</td><td class="num">3.596</td><td class="num">2.148</td><td class="num">1.843</td><td class="num">0.95</td></tr><tr><td>花</td><td>30 dB</td><td class="num">4.109</td><td class="num">2.435</td><td class="num">2.227</td><td class="num">0.94</td><td class="num">5.216</td><td class="num">2.741</td><td class="num">2.154</td><td class="num">0.95</td></tr><tr><td>花</td><td>20 dB</td><td class="num">6.314</td><td class="num">3.080</td><td class="num">2.861</td><td class="num">0.92</td><td class="num">7.269</td><td class="num">3.804</td><td class="num">3.022</td><td class="num">0.89</td></tr><tr><td>花</td><td>设备 2 · 30 dB</td><td class="num">5.000</td><td class="num">3.992</td><td class="num">2.546</td><td class="num">0.92</td><td class="num">5.657</td><td class="num">4.621</td><td class="num">2.364</td><td class="num">0.93</td></tr><tr><td>HSI-Drive</td><td>60 dB</td><td class="num">1.279</td><td class="num">1.067</td><td class="num">1.287</td><td class="num">0.89</td><td class="num">1.537</td><td class="num">1.112</td><td class="num">1.312</td><td class="num">0.90</td></tr><tr><td>HSI-Drive</td><td>40 dB</td><td class="num">2.445</td><td class="num">1.768</td><td class="num">2.065</td><td class="num">0.92</td><td class="num">3.368</td><td class="num">2.149</td><td class="num">2.104</td><td class="num">0.93</td></tr><tr><td>HSI-Drive</td><td>30 dB</td><td class="num">3.089</td><td class="num">2.085</td><td class="num">2.307</td><td class="num">0.91</td><td class="num">4.640</td><td class="num">2.616</td><td class="num">2.370</td><td class="num">0.95</td></tr><tr><td>HSI-Drive</td><td>20 dB</td><td class="num">4.267</td><td class="num">2.561</td><td class="num">2.374</td><td class="num">0.90</td><td class="num">7.035</td><td class="num">3.592</td><td class="num">2.397</td><td class="num">0.94</td></tr><tr><td>HSI-Drive</td><td>设备 2 · 30 dB</td><td class="num">3.327</td><td class="num">2.464</td><td class="num">2.218</td><td class="num">0.91</td><td class="num">5.431</td><td class="num">3.974</td><td class="num">2.351</td><td class="num">0.94</td></tr></tbody></table></div></details>
+
+<h3>换到没见过的数据集</h3>
+<p>把只在花上训练的回归器和扩散先验直接用到 HSI-Drive 的测试块上。</p>
+<div class="tbl"><table class="t"><thead><tr><th>设置</th><th>线性 L</th><th>回归器 D</th><th>B⁺</th><th>D：相对 HSI-Drive 专门模型</th><th>B⁺：相对 HSI-Drive 专门模型</th><th>B⁺ 的 90 % 区间覆盖率</th></tr></thead><tbody><tr><td>60 dB</td><td class="num">4.044</td><td class="num">4.312</td><td class="num">7.014</td><td class="num">4.17 倍</td><td class="num">5.02 倍</td><td class="num">0.29</td></tr><tr><td>40 dB</td><td class="num">9.532</td><td class="num">8.624</td><td class="num">9.503</td><td class="num">4.67 倍</td><td class="num">4.52 倍</td><td class="num">0.41</td></tr><tr><td>30 dB</td><td class="num">12.741</td><td class="num">11.478</td><td class="num">10.465</td><td class="num">5.53 倍</td><td class="num">4.59 倍</td><td class="num">0.46</td></tr><tr><td>20 dB</td><td class="num">13.984</td><td class="num">13.021</td><td class="num">12.042</td><td class="num">5.10 倍</td><td class="num">5.22 倍</td><td class="num">0.41</td></tr><tr><td>设备 2 · 30 dB</td><td class="num">11.585</td><td class="num">9.821</td><td class="num">10.768</td><td class="num">4.02 倍</td><td class="num">4.97 倍</td><td class="num">0.45</td></tr></tbody></table></div>
+<p>错的先验和错的回归器坏得一样厉害，而且 B⁺ 给出的不确定性也不可信了：标称 90 % 的区间覆盖不到一半。在 60 dB，连线性估计都比两个网络好。</p>
+
+<h3>回归器为什么变差，还没有分清</h3>
+<p>回归器不直接看传感器读数。它的输入是线性估计，目标是对线性估计的修正，而线性估计用的是单个高斯先验。两个数据集混在一起不是一个高斯能描述的：联合模型的线性估计比单独模型的差 15–38 %（花）和 20–65 %（HSI-Drive），回归器只补回了其中一部分。扩散先验不用这个起点。</p>
+<p>所以有两种解释，现在的数据分不开：</p>
+<ul class="plain">
+<li><b>起点的问题。</b>损失来自合并的线性估计。换一个起点，比如两个高斯的混合，或者不用线性起点，可能就没有这个损失。</li>
+<li><b>网络的问题。</b>同样大小的网络，作为回归器兼顾两个数据集，不如作为去噪器兼顾得好。</li>
+</ul>
+<div class="thm warn"><span class="lbl">能区分两者的对照实验（还没有做）</span>
+<p>训练只用一个数据集、但以合并先验为起点的回归器。如果它和联合回归器一样差，原因就是起点；如果它和单独训练的一样好，原因就是数据混合。两个数据集各一个，约 6 小时。</p></div>
+<p>训练本身没有发现问题：没有跳过的步，新旧模型的训练参数只差数据和先验文件，三个回归器的选定轮次都在后段（85、98、99），测试数据和训练数据没有重叠。</p>
+</section>
+
+<section id="pred">
+<h2>预测对照</h2>
+<p class="lead">每组实验开始前都把预测写进了设计文档并提交。下面是逐条对照。</p>
+<div class="tbl"><table class="t"><thead><tr><th>实验前写下的预测</th><th>实际</th><th></th></tr></thead><tbody><tr><td>降 4 倍 · 60 dB：DT 在 2.0–2.4 %，比 B⁺ 和插值都好</td><td>2.252 %，两项都成立</td><td><span class="pill ok">命中</span></td></tr><tr><td>降 8 倍 · 60 dB：DT 在 4.2–4.6 %，比 B⁺ 和插值都好</td><td>4.405 %，两项都成立</td><td><span class="pill ok">命中</span></td></tr><tr><td>降 4 倍 · 30 dB：DT 在 2.9–3.7 %，比 B⁺ 和插值都好</td><td>2.791 %，比预测的范围更低；两项比较成立</td><td><span class="pill wn">部分命中</span></td></tr><tr><td>一个回归器够用：联合 ÷ 单独在花上 1.00–1.05，在 HSI-Drive 上 0.95–1.05</td><td>花 1.04–1.25，HSI-Drive 1.07–1.46</td><td><span class="pill no">落空</span></td></tr><tr><td>数据变宽不改变 B⁺ 与 D 的相对位置（变化不超过 5 %）</td><td>花 −11 %，HSI-Drive −20 %</td><td><span class="pill no">落空</span></td></tr><tr><td>联合模型在花上：60 和 40 dB 两者相差 5 % 以内，30 和 20 dB 及设备 2 上 B⁺ 更好</td><td>60、30、20 dB 和设备 2 成立；40 dB 时 B⁺ 好 15 %</td><td><span class="pill wn">部分命中</span></td></tr><tr><td>联合模型在 HSI-Drive 上：次序和花上一样</td><td>随噪声增大 B⁺ 变好，这一点相同；但 60 dB 回归器好 18 %，40 dB 打平</td><td><span class="pill wn">部分命中</span></td></tr><tr><td>花上训练的模型用到 HSI-Drive，30 和 20 dB 的误差至少是专门模型的 1.5 倍，B⁺ 和 D 都是</td><td>4.6–5.5 倍</td><td><span class="pill ok">命中</span></td></tr></tbody></table></div>
+<p>联合回归器的预测背后有一个论证：对 RMSE 来说，混合分布下的条件均值仍然是最优估计，所以回归器不应该因为见到两个数据集而吃亏。这个论证说的是最优解，训练出来的联合回归器离它的专门模型有 4–46 % 的距离。</p>
+</section>
+
+<section id="limits">
+<h2>局限</h2>
+<ul class="plain">
+<li>每个网络只训练了一个随机种子，一种网络大小，100 轮。</li>
+<li>所有测量都是仿真的。</li>
+<li>两个数据集是很小的变宽，结论不能直接推到更多数据集。</li>
+<li>HSI-Drive 只有 12 个测试录制段（36 个训练），所以它那一侧的误差范围更宽。它的真值里带有相机自己的噪声。</li>
+<li>HSI-Drive 的 25 个波段是按序号放到项目的 31 波段轴上的，和传感器响应矩阵用的波长并不对应。所以它是第二种光谱分布，不代表恢复真实的行车光谱。</li>
+<li>只用了 HSI-Drive v1.1（276 张），没有用 v2。</li>
+<li>降采样的回归器不给不确定性，所以 B⁺ 在不确定性上的结果没有被比较。随机缺失像素的两个设置有同样的问题，这次没有做。</li>
+<li>降采样里，选轮次用的验证集和测试 cube 有共同的源图像。第 100 轮的对照结论相同。</li>
+</ul>
+</section>
+
+<footer>
+<p>数字全部由 <code>docs/analysis/phase3cd_page/build_page.py</code> 从三份报告生成：<code>report__p3c_downsample_DT.json</code>、<code>report__p3c_downsample_DT_ep100.json</code>、<code>report__p3d_two_domains.json</code>（在 <code>results/residual_warmstart/sensor/</code> 下，各只写一次）。</p>
+<p>实验前的设计：<code>docs/superpowers/specs/2026-12-17-noisy-downsampling-trained-regressor-design.md</code>、<code>2026-12-17-two-dataset-design.md</code>。结果说明和核对记录：<code>docs/superpowers/plans/</code> 下同名的 <code>-RESULTS.md</code>。</p>
+</footer>
+</main>
+<div id="tip" hidden></div>
+<script>
+(function(){
+  var tip=document.getElementById('tip');
+  function fill(el){
+    var d=JSON.parse(el.getAttribute('data-tip'));
+    tip.textContent='';
+    var h=document.createElement('div');h.className='th';h.textContent=d.h;tip.appendChild(h);
+    d.r.forEach(function(r){
+      var row=document.createElement('div');row.className='tr';
+      var k=document.createElement('i');k.style.background='var('+r[0]+')';
+      var v=document.createElement('b');v.textContent=r[2];
+      var n=document.createElement('span');n.textContent=r[1];
+      row.appendChild(k);row.appendChild(v);row.appendChild(n);tip.appendChild(row);
+    });
+    tip.hidden=false;
+  }
+  function place(x,y){
+    var w=tip.offsetWidth,h=tip.offsetHeight,vw=document.documentElement.clientWidth,vh=window.innerHeight;
+    var l=x+14;if(l+w>vw-8)l=x-w-14;if(l<8)l=8;
+    var t=y+14;if(t+h>vh-8)t=y-h-14;if(t<8)t=8;
+    tip.style.left=l+'px';tip.style.top=t+'px';
+  }
+  document.querySelectorAll('[data-tip]').forEach(function(el){
+    el.addEventListener('pointermove',function(e){fill(el);place(e.clientX,e.clientY);});
+    el.addEventListener('pointerleave',function(){tip.hidden=true;});
+    el.addEventListener('focus',function(){fill(el);var b=el.getBoundingClientRect();place(b.left+b.width/2,b.top+b.height/2);});
+    el.addEventListener('blur',function(){tip.hidden=true;});
+  });
+})();
+</script>
+</body>
+</html>

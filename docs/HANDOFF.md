@@ -5,6 +5,8 @@
 
 本仓库是公开的。不要把服务器地址、端口、账号、密钥写进任何提交。
 
+**2026-12-18 补充：** Phase 3c（带噪声降采样的回归器）和 Phase 3d（花 + HSI-Drive 双数据集）的结果在 §12，其中两处修正了 §5 的结论。
+
 ---
 
 ## 0. 两分钟版本
@@ -431,7 +433,74 @@ $PY docs/analysis/phase3_page/build_page.py --lang zh
 | Phase 2a | `specs/2026-10-22-regressor-centred-uq-diffusion-design.md` | `plans/2026-10-22-regressor-centred-uq-diffusion-RESULTS.md` |
 | Phase 3 | `specs/2026-11-03-sensor-degradation-diffusion-design.md`（含 "As built" 块） | `plans/2026-11-03-sensor-degradation-diffusion-RESULTS.md` |
 | Phase 3b | `specs/2026-11-16-b-plus-and-zero-shot-generality-design.md`（含两次裁定） | `plans/2026-11-16-b-plus-and-generality-RESULTS.md` |
+| Phase 3c | `specs/2026-12-17-noisy-downsampling-trained-regressor-design.md` | `plans/2026-12-17-noisy-downsampling-trained-regressor-RESULTS.md` |
+| Phase 3d | `specs/2026-12-17-two-dataset-design.md`（含两次裁定） | `plans/2026-12-17-two-dataset-RESULTS.md` |
 
 以上路径都在 `docs/superpowers/` 下。Phase 3 的执行账本（全部裁定）在
 `results/residual_warmstart/sensor/sdd_archive/2026-11-04-sensor-degradation-diffusion/progress.md`。
 页面源文件在 `docs/analysis/phase3_page/`，更早的页面在 `docs/phase1a_prime_results.html`、`docs/phase2a_results.html`。
+
+---
+
+## 12. 2026-12-18 补充：Phase 3c 和 Phase 3d
+
+由 12-17 接手的 Claude Code 会话完成，在分支 `phase3c-downsample-regressor` 上。写这一节时该分支还没有合并到 `master`，也没有推送。
+两组实验都先提交了预注册，再训练和评测。全部数字和核对过程见 §11 里两份结果笔记。
+
+### 12.1 Phase 3c：带噪声的空间降采样，回归器专门训练
+
+起因：Phase 3b 里降采样下和 B⁺ 比较的回归器从没见过缺失像素（误差 19–24 %），那个比较不说明问题；Phase 1 的降采样回归器又是无噪声的。
+这里为 B⁺ 评测过的三个设置各训练一个回归器（代码里的方法名是 DT，以 `L_interp_plain` 为起点）。
+
+| 设置 | DT（选定轮次） | B⁺ | 插值 + 线性 | DT − B⁺ ± SE |
+|---|---|---|---|---|
+| ×4，60 dB | 2.252（第 52 轮） | 3.651 | 2.577 | −1.399 ± 0.067 |
+| ×8，60 dB | 4.405（第 13 轮） | 5.810 | 4.770 | −1.405 ± 0.088 |
+| ×4，30 dB | 2.791（第 41 轮） | 3.993 | 4.380 | −1.202 ± 0.060 |
+
+- **三个设置都是回归更好**，换成第 100 轮结论不变。Phase 3b 里唯一对扩散有利的降采样结果（×4、30 dB 时 B⁺ 赢过插值）只是赢了一个弱基线。
+- 比较是不对称的：DT 每个设置单独训练约 5.7 GPU 小时，并且事先知道降采样倍数和噪声。B⁺ 不重训，还给不确定性。
+- 三个回归器都过拟合，×8 在第 13 轮后验证损失就上升；第 100 轮的 ×8 回归器不比插值好。
+- 这部分回答了 §9 第 4 条（回归器的"重训代价"参照）在降采样上的情形。随机缺失像素（`dead_50`、`dead_90`）没有做。
+
+**对 §5 的修正：** "扩散不占优的情形"里的"近无噪声的空间降采样"应读作"空间降采样，有没有噪声都一样"。
+
+### 12.2 Phase 3d：一个模型管花和 HSI-Drive 两个数据集
+
+第二个数据集是 HSI-Drive v1.1（276 张，25 波段，按序号插值到 31 波段轴；切成 64×64 的块，按录制段划分，36 / 9 / 12 个录制段用于训练 / 监控与校准 / 测试）。
+训练了只用 HSI-Drive 的一对模型（D_V、B_V）和两个数据集一起的一对（D_M、B_M，每轮 9,000 + 9,000 个样本，不给数据集标签），花的专门模型用 Phase 3 已有的。
+
+- **一个回归器同时管两个数据集，比专门模型差**：误差在花上高 4–25 %，在 HSI-Drive 上高 7–46 %（设备 1，60–20 dB）。预注册的 Q1 答案是否。
+- **联合训练的扩散先验基本不掉**：B⁺ 在花上 −3 % 到 +9 %，在 HSI-Drive 上 +2 % 到 +4 %。
+- 所以 B⁺ 开始占优的信噪比上移一档：花上从 30 dB 变成 40 dB，HSI-Drive 上从 20 dB 变成 30 dB。60 dB 时回归仍不输（HSI-Drive 上回归好 18 %）。
+  这个变化全部来自回归器变差。
+- **原因没有分清。** 回归器的输入是单个高斯先验下的线性估计。两个数据集合成一个高斯以后，线性估计本身差了 15–65 %，回归器只补回一部分。
+  是这个起点的问题，还是网络兼顾不了两个数据集，需要对照实验：只用一个数据集、但以合并先验为起点训练回归器。**这个对照还没有做。**
+- **没见过的数据集，两类模型都失效**：花的模型用到 HSI-Drive 上，D 和 B⁺ 的误差都是专门模型的 4–5.5 倍，B⁺ 的 cov90 掉到 0.29–0.46。
+
+**对 §5 的修正：** B⁺ "条件变化时不用重训"只对前向模型（传感器、状态、像素、噪声）的变化成立，对场景分布的变化不成立。
+预注册的五条预测里，关于联合回归器的两条主要预测落空（预测损失不超过 5 %、数据变宽不改变两者的相对位置）。
+
+### 12.3 新增的东西在哪里
+
+| 内容 | 位置 |
+|---|---|
+| 降采样回归器的训练 | `main_2d_residual_fsdp.py --pixel_scenario <设置> --s_table <表>`；表由 `scripts/sensor/make_pixel_s_table.py` 生成，在 `sensor/s_table__stride_*.json` |
+| 评测方法 DT | `scripts/sensor/sd_eval.py --methods DT --regress_px <检查点>` |
+| 第二个数据集的构建 | `scripts/sensor/make_drive_domain.py`（只运行一次）；产出 `sensor/lists_drive.json`、`lists_flower_drive.json`、`config_drive.json`、`config_flower_drive.json` 和两个线性先验 |
+| 用文件清单训练和评测 | 训练、`sd_eval.py`、`fit_b_kernel.py` 都接受 `--file_lists`；先验文件必须与 `--sensor_config` 里记的 sha 一致 |
+| 两份比较报告的脚本 | `scripts/sensor/compare_trained_regressor.py`、`compare_two_domains.py`（各只写一次） |
+| 整个评测队列 | `scripts/sensor/queue_phase3cd.py`（从冻结导出运行，按空闲 GPU 派发） |
+| 新的检查点（只在磁盘上） | `runs/regress_fam_l1_stride_{4_60,8_60,4_30}_b64/`、`runs/{regress_fam_l1,uncond_x0}_{drive,flowerdrive}_b64/` |
+| 新的先验（只在磁盘上） | `linear_prior_drive.npz`、`linear_prior_flower_drive.npz`，与 `linear_prior_R1.npz` 同目录，同样不能改动 |
+| 新的核 | `sensor/b_kernel_drive.npz`、`sensor/b_kernel_flower_drive.npz` |
+| HSI-Drive 数据（只在磁盘上） | 数据根目录的上一级 `HSI-Drive/`：原始压缩包、`v1_1/`、切好的块 `patches31/`（约 12 GB） |
+| 训练曲线上传 | `scripts/wandb_mirror.py`，从训练日志镜像到 wandb，不改训练进程；实体名不写进仓库 |
+| 结果页面 | `docs/phase3cd_results.zh.html`，由 `docs/analysis/phase3cd_page/build_page.py` 从三份报告生成；线上版本 `https://claude.ai/artifact/Q7bgcqwPUtfHivVrwQEDUe`（只有中文版） |
+
+### 12.4 接下来
+
+1. 上面说的对照实验（两个回归器，各约 6 GPU 小时），决定 Phase 3d 的结论能说到哪一步。
+2. 用户还没有决定是否加入 HSI-Drive v2（752 个 cube，在用户的云盘里，不在磁盘上）。
+3. §9 的种子重复仍然是最该做的：这两组实验同样每个网络只有一个种子。
+
