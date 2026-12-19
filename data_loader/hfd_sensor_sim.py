@@ -11,6 +11,7 @@ import torch
 
 from data_loader.HFD_dataset import HFD_data
 from data_loader.linear_estimate import expand_matrix, load_prior
+from data_loader.mixture_mmse import check_mixture, is_mixture, mixture_maps
 from data_loader.mmse import mmse_maps, mmse_maps_general
 from data_loader.scenarios import (has_naive, has_pixels, interp_then_mmse, measure_scenario, needs_consts, scenario_R,
                                    scenario_sha, state_indices)
@@ -22,6 +23,7 @@ from data_loader.warmstart_paths import PRIOR
 MODES_FWD = ('sequential', 'snapshot')
 MAP_KEYS = ('x', 'y', 'x0_hat', 's_post', 's_raw', 'mask')
 SCALAR_KEYS = ('sigma', 'snr_db', 'snapshot')
+VECTOR_KEYS = ('w_mix',)     # Phase 3e: a mixture prior's [K] component weights of the cube, stacked to [B, K]
 # Phase 3b scenario items add these maps (noise_var always; the *_naive ones for poisson / saturation / quantisation;
 # measured, the [H, W, 1] pixel flag, with a pixel pattern); sensor_collate_fn carries the ones the items hold
 EXTRA_MAP_KEYS = ('noise_var', 'y_naive', 'mask_naive', 'noise_var_naive', 'x0_hat_naive', 's_post_naive', 's_raw_naive',
@@ -79,6 +81,11 @@ class HFDSensorSim(torch.utils.data.Dataset):
             if s_table['scenario_sha'] != scenario_sha(scenario) or float(s_table['snr_db']) != float(setting['snr_db']):
                 raise ValueError(f"s_table was measured for {s_table['scenario']['name']!r} at {s_table['snr_db']} dB, not for "
                                  f"{scenario['name']!r} at {setting['snr_db']} dB")
+        p = load_prior(prior_path)
+        if is_mixture(p):                        # Phase 3e: a mixture prior over cubes (data_loader/mixture_mmse.py)
+            check_mixture(p)
+            if scenario is not None or centre != 'mmse':
+                raise ValueError('a mixture prior is read only without a scenario and with the MMSE centre')
         self.centre, self.s_table = centre, s_table
         self.data_root, self.prior_path, self.split, self.setting, self.config = \
             data_root, prior_path, split, setting, config
@@ -97,8 +104,8 @@ class HFDSensorSim(torch.utils.data.Dataset):
                 self.state_indices = state_indices(self.sensor['R'].shape[1], scenario['states'])
             self.R = scenario_R(self.sensor['R'], load_sensor('device2', data_root)['R'], scenario)
             self.R_sha256 = hashlib.sha256(np.ascontiguousarray(self.R, dtype=np.float64).tobytes()).hexdigest()
-        p = load_prior(prior_path)
-        self.prior = {k: p[k] for k in ('mu', 'C', 's') if k in p}
+        self.prior = dict(p) if is_mixture(p) else {k: p[k] for k in ('mu', 'C', 's') if k in p}
+        self.mixture = is_mixture(self.prior)
         self.A = expand_matrix(self.wavelens, 64)
         self.d = 1
         self.s_floor_tr = 2 * config['s_floor01']
@@ -141,11 +148,16 @@ class HFDSensorSim(torch.utils.data.Dataset):
         rng = np.random.default_rng([self.config['seed'] + 1, self.epoch, self.file_key(idx)])
         y, mask = measure(x01, self.R, mode, sigma, rng)
         snapshot = mode == 'snapshot'
-        x0_hat, s64 = mmse_maps(y, mask if snapshot else None, self.R, self.prior, sigma, self.A)
+        extra = {}
+        if self.mixture:
+            x0_hat, s64, w = mixture_maps(y, mask if snapshot else None, self.R, self.prior, sigma, self.A)
+            extra['w_mix'] = np.asarray(w, np.float64)
+        else:
+            x0_hat, s64 = mmse_maps(y, mask if snapshot else None, self.R, self.prior, sigma, self.A)
         x = ((2.0 * x01 - 1.0) @ self.A.T).astype(np.float32)
         return dict(x=x, y=y, x0_hat=np.asarray(x0_hat, np.float32),
                     s_post=np.maximum(s64, self.s_floor_tr).astype(np.float32), s_raw=np.asarray(s64, np.float32),
-                    mask=mask, sigma=np.float32(sigma), snr_db=np.float32(snr), snapshot=np.float32(snapshot))
+                    mask=mask, sigma=np.float32(sigma), snr_db=np.float32(snr), snapshot=np.float32(snapshot), **extra)
 
     def _scenario_item(self, idx):
         """The scenario's aware measurement and statistics (mmse_maps_general), plus the naive ones and the pixel flag
@@ -183,6 +195,8 @@ class HFDSensorSim(torch.utils.data.Dataset):
                      sensor_device=self.sensor['device'], R_sha256=self.R_sha256, seed_scheme=SEED_SCHEME)
         if self.file_lists is not None:
             extra['file_lists'] = self.file_lists
+        if self.mixture:                         # only these runs carry the key; earlier metas are unchanged
+            extra['prior_kind'] = str(np.asarray(self.prior['kind']))
         if self.centre == 'interp':              # only these runs carry the keys; Phase 3 metas are unchanged
             extra.update(centre='interp', scenario=self.scenario, scenario_sha=scenario_sha(self.scenario),
                          train_snr_db=float(self.setting['snr_db']), s_table=self.s_table)
@@ -197,4 +211,7 @@ def sensor_collate_fn(batch):
             out[k] = torch.from_numpy(np.stack([b[k] for b in batch], 0).astype(np.float32)).permute(0, 3, 1, 2).contiguous()
     for k in SCALAR_KEYS:
         out[k] = torch.tensor([float(b[k]) for b in batch], dtype=torch.float32)
+    for k in VECTOR_KEYS:                      # mixture-prior items only
+        if k in batch[0]:
+            out[k] = torch.from_numpy(np.stack([b[k] for b in batch], 0))
     return out

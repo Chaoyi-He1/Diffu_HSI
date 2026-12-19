@@ -22,6 +22,10 @@ on the first N_E2_CUBES calibration cubes, setting.e2_interp / e2_interp_files /
 condition with the scenario's R, its mask (when not all ones) and its per-element noise variance (non-Gaussian noise);
 --guidance dps is refused when that measurement is general (pixel pattern or non-Gaussian noise).
 
+Phase 3e (spec 2026-12-19 mixture-prior regressor): --prior may be a mixture prior over cubes (make_mixture_prior.py);
+then only L and D are scored, L and D's input are the mixture's centre and scale map, and the record keeps every cube's
+component weights (mix_weights, in the order of mix_names).
+
 Phase 3c (spec 2026-12-17): DT, with --regress_px, is the regressor trained for this very pixel setting, around the
 L_interp_plain estimate (main_2d_residual_fsdp.py --pixel_scenario); its scale map comes from the checkpoint's meta.
 
@@ -67,6 +71,7 @@ NAIVE_METHODS = ('L_naive', 'D_naive')          # Phase 3b: non-Gaussian noise s
 SCENARIO_CONSTS = os.path.join(SENSOR_DIR, 'scenario_consts.json')
 N_E2_CUBES = 20                                 # L_interp: e2 from the first 20 calibration cubes, seed 0
 GUIDED = ('B', 'Bp')                            # both are scored on the same K guided draws
+MIXTURE_METHODS = ('L', 'D')                    # Phase 3e: what a mixture prior's record scores
 FLAG_MODE = {'regress': 'regress_fam', 'regress_px': 'regress_fam', 'varhead': 'varhead_fam', 'cond': 'cond_fam', 'uncond': 'uncond'}
 FLAG_ALLOWED_MODES = {**{f: (m,) for f, m in FLAG_MODE.items()}, 'uncond': ('uncond', 'uncond_tt')}   # B: either prior
 SAMPLED_FLAGS = ('cond', 'uncond')              # sampled on N_TIMESTEPS steps
@@ -297,12 +302,14 @@ def run_eval(models, ds, loader, args, cfg, provenance, device):
                                      snr_gamma=None)               # B's prior may be x0-prediction; C keeps the 'v' trainer
         Hn, bn = guidance_operator(ds.R, ds.A)
         H_op, b_op = torch.from_numpy(np.asarray(Hn)), torch.from_numpy(np.asarray(bn))
-    acc, sigma, t0, saved = {}, None, time.time(), []
+    acc, sigma, t0, saved, mixw = {}, None, time.time(), [], []
     for bi, batch in enumerate(loader):
         s_b = batch['sigma']
         if not bool(torch.all(s_b == s_b[0])) or (sigma is not None and float(s_b[0]) != sigma):
             raise ValueError('the cubes of one record must share one sigma (a fixed setting)')
         sigma = float(s_b[0])
+        if 'w_mix' in batch:                     # Phase 3e: the mixture prior's component weights, per cube
+            mixw.extend(batch['w_mix'].tolist())
         x, x0_hat = batch['x'].float().to(device), batch['x0_hat'].float().to(device)
         s_post, s_raw = batch['s_post'].float().to(device), batch['s_raw'].float().to(device)
         cond = {'sensor': None, 'x0_hat': x0_hat, 's_post': s_post}
@@ -390,10 +397,23 @@ def run_eval(models, ds, loader, args, cfg, provenance, device):
                        e2_interp=None if e2_interp is None else [float(v) for v in e2_interp],
                        e2_interp_files=e2_files, l_interp_rule=L_INTERP_RULE if 'L_interp' in methods else None)
         prov['scenario_consts'] = consts_prov
-    return dict(name=args.name, setting=setting,
-                subset=args.subset, K=K, pigdm_steps=int(args.pigdm_steps), guidance=args.guidance, n=len(ds),
-                files=[os.path.relpath(f, args.data_root) for f in ds.img_list], classes=[class_of(f) for f in ds.img_list],
-                per_cube=acc, means=means, coverage_exact=bool(K >= min_k_for(0.9)), provenance=prov)
+    rec = dict(name=args.name, setting=setting,
+               subset=args.subset, K=K, pigdm_steps=int(args.pigdm_steps), guidance=args.guidance, n=len(ds),
+               files=[os.path.relpath(f, args.data_root) for f in ds.img_list], classes=[class_of(f) for f in ds.img_list],
+               per_cube=acc, means=means, coverage_exact=bool(K >= min_k_for(0.9)), provenance=prov)
+    if getattr(ds, 'mixture', False):            # Phase 3e keys, only on mixture-prior records
+        if len(mixw) != len(ds):
+            raise ValueError(f'{len(mixw)} mixture weights for {len(ds)} cubes')
+        rec.update(mix_weights=mixw, mix_names=[str(n) for n in np.asarray(ds.prior['names']).tolist()],
+                   prior_kind=str(np.asarray(ds.prior['kind'])), prior_sha256=file_sha256(args.prior))
+    return rec
+
+
+def check_mixture_methods(ds, methods):
+    """Phase 3e: with a mixture prior a record scores only MIXTURE_METHODS (its centre and scale map are the mixture's; no other
+    method of this script was defined for it)."""
+    if getattr(ds, 'mixture', False) and set(methods) - set(MIXTURE_METHODS):
+        raise ValueError(f'with a mixture prior only {MIXTURE_METHODS} are scored, got {list(methods)}')
 
 
 def output_path(name):
@@ -457,6 +477,7 @@ def main():
                           setting=dict(mode=args.mode, snr_db=args.snr_db), prior_path=args.prior, scenario=scen,
                           scenario_consts=load_consts(args.scenario_consts) if args.scenario_consts else None)
     check_prior_file(cfg, args.prior)
+    check_mixture_methods(ds, args.methods)
     if args.file_lists:
         lists, info = load_file_lists(args.file_lists, args.data_root)
         files, have = lists['test'], {os.path.abspath(f) for f in lists['test']}
