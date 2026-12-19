@@ -1,0 +1,90 @@
+{
+ "groups": {
+  "F_sequential_right": {
+   "n": 400,
+   "X": 2.4266215139627456,
+   "M": 2.371931933313608,
+   "specialist": 2.0548565086722372,
+   "log_X_spec": 0.16457373641967415,
+   "log_M_spec": 0.15012002556187717
+  },
+  "F_sequential_wrong": {
+   "n": 1,
+   "X": 8.162225723266602,
+   "M": 5.438894271850586,
+   "specialist": 3.998873710632324,
+   "log_X_spec": 0.7135041428589175,
+   "log_M_spec": 0.30756303222793935
+  },
+  "F_snapshot_right": {
+   "n": 346,
+   "X": 2.969044724296283,
+   "M": 2.6728854330977954,
+   "specialist": 2.9034876744182125,
+   "log_X_spec": 0.025940066398394784,
+   "log_M_spec": -0.0825490805467353
+  },
+  "F_snapshot_wrong": {
+   "n": 53,
+   "X": 3.0120369848215356,
+   "M": 2.3045453283022033,
+   "specialist": 2.3604049547663273,
+   "log_X_spec": 0.23932152462348782,
+   "log_M_spec": -0.009385339538073583
+  },
+  "V_sequential_right": {
+   "n": 406,
+   "X": 1.7062947600345892,
+   "M": 2.0986432767853946,
+   "specialist": 1.5418716934807781,
+   "log_X_spec": 0.11295825599640552,
+   "log_M_spec": 0.33068788558325407
+  },
+  "V_snapshot_right": {
+   "n": 249,
+   "X": 2.4451163619397636,
+   "M": 2.2932766553867294,
+   "specialist": 2.262197305878482,
+   "log_X_spec": 0.09243870534679226,
+   "log_M_spec": 0.028000992210805844
+  },
+  "V_snapshot_wrong": {
+   "n": 145,
+   "X": 1.8718237753572136,
+   "M": 1.553958249914235,
+   "specialist": 1.5151015951715667,
+   "log_X_spec": 0.22890126620737164,
+   "log_M_spec": 0.03707756494563719
+  }
+ },
+ "n": 1600,
+ "lists": {
+  "name": "flower_drive",
+  "sha256": "ad5eedcd5ea845b80228e268e6439c27061abfc6953255448a69de062a2bb761"
+ },
+ "checkpoints": {
+  "X": {
+   "path": "/mnt/hyperbolic1/chaoyihe/hsi_data/Diffu_HSI/results/residual_warmstart/runs/regress_fam_l1_flowerdrive_mixprior_b64/checkpoint_epoch_84.pth",
+   "epoch": 84,
+   "sha256": "fabd81c34397bb6cdbff58c53fad58774648c90f48e335270ab7e8f990a5ce53"
+  },
+  "M": {
+   "path": "/mnt/hyperbolic1/chaoyihe/hsi_data/Diffu_HSI/results/residual_warmstart/runs/regress_fam_l1_flowerdrive_b64/checkpoint_epoch_99.pth",
+   "epoch": 99,
+   "sha256": "2b91cb9eff875a18a9f1fcf4d8f0f2d93eed169d05f3aa14215734487d3e129f"
+  },
+  "F": {
+   "path": "/mnt/hyperbolic1/chaoyihe/hsi_data/Diffu_HSI/results/residual_warmstart/runs/regress_fam_b64/checkpoint_epoch_85.pth",
+   "epoch": 85,
+   "sha256": "522a57b90758a23c65923f8136ce910b34e42d0b0a649860f7c6b455374cc919"
+  },
+  "V": {
+   "path": "/mnt/hyperbolic1/chaoyihe/hsi_data/Diffu_HSI/results/residual_warmstart/runs/regress_fam_l1_drive_b64/checkpoint_epoch_98.pth",
+   "epoch": 98,
+   "sha256": "aa2628929cc499fb1a4e33537c21b583241dbf0c6e5c17f84d705a33e8bd3d2e"
+  }
+ },
+ "git_head": "3376cf7aaf7a78e228ee43afcfdff63f1e297067",
+ "created": "2026-12-19T15:32:50",
+ "spec": "docs/superpowers/specs/2026-12-19-mixture-prior-regressor-design.md section 5"
+}
