@@ -72,7 +72,7 @@ def seeds_needed(e):
     a, r, G = e['se_cube'] ** 2, abs(e['log']), e['n_clusters']
     if stats.t.ppf(0.975, G - 1) * np.sqrt(a) >= r:
         return 'none'
-    for k in range(4, K_MAX + 1):
+    for k in range(max(4, e['k']), K_MAX + 1):          # k >= 4, or >= 6 with the extension (spec sections 2 and 5)
         b = sd ** 2 / k
         den = (a ** 2 / (G - 1) if a > 0 else 0.0) + (b ** 2 / (k - 1) if b > 0 else 0.0)
         df = (a + b) ** 2 / den if den > 0 else float('inf')
@@ -106,9 +106,10 @@ def widening(e):
 
 
 def split(e, T):
-    """F4: 'centre' / 'mixing' only if T is established in the same set (spec section 3)."""
+    """F4: 'centre' / 'mixing' only if T is established in the same set (spec section 3, ruling 1); otherwise 'both'. Returns
+    (verdict, the verdict S alone would give)."""
     v = 'centre' if e['lo'] > 0 else ('mixing' if e['hi'] < 0 else 'both')
-    return v if v == 'both' or established(T) else 'both (T not established)'
+    return (v if established(T) else 'both'), v
 
 
 def load_all(load, seeds=SEEDS):
@@ -130,12 +131,15 @@ def load_all(load, seeds=SEEDS):
                 if not set(files) <= set(rec['files']):
                     raise ValueError(f'{key} on {dom} at {dev} {snr}: the record lacks test cubes')
                 L, L0 = rmse_by_file(rec, 'L'), rmse_by_file(ref, 'L')
-                worst = max(abs(L[f] - L0[f]) for f in files)
-                if worst > L_ATOL:
+                worst = float(np.max(np.abs([L[f] - L0[f] for f in files])))
+                if not np.isfinite(worst) or worst > L_ATOL:      # NaN must not pass
                     raise ValueError(f'{key} on {dom} at {dev} {snr}: L differs from the seed-42 record by up to {worst:.2e}')
                 d = rmse_by_file(rec, 'D')
+                v = np.array([d[f] for f in files], np.float64)
+                if not np.all(np.isfinite(v)) or np.any(v <= 0):
+                    raise ValueError(f'{key} on {dom} at {dev} {snr}: D has a non-finite or non-positive RMSE')
                 sk = ('42o' if f42 == 'original' else '42r') if (net, s) == ('F', 42) else s
-                logD[(net, sk, dom, dev, snr)] = np.log(np.array([d[f] for f in files]))
+                logD[(net, sk, dom, dev, snr)] = np.log(v)
                 c = {k: rec['provenance']['checkpoints']['regress'][k] for k in ('path', 'epoch', 'sha256')}
                 if ck.setdefault(key, c) != c:
                     raise ValueError(f'{key}: records of different checkpoints ({ck[key]} vs {c})')
@@ -148,8 +152,10 @@ def load_all(load, seeds=SEEDS):
             bp = load(record_names(m, 'F', dev, snr)[1])
             if bp['setting']['sigma'] != load(seed_name('F', 'F', dev, snr, 43))['setting']['sigma'] or not set(files) <= set(bp['files']):
                 raise ValueError(f'B+ of {m} on F at {dev} {snr} does not pair with the regressor records')
-            v = rmse_by_file(bp, 'Bp')
-            Bp[(m, dev, snr)] = np.log(np.array([v[f] for f in files]))
+            v = np.array([rmse_by_file(bp, 'Bp')[f] for f in files], np.float64)
+            if not np.all(np.isfinite(v)) or np.any(v <= 0):
+                raise ValueError(f'B+ of {m} on F at {dev} {snr}: a non-finite or non-positive RMSE')
+            Bp[(m, dev, snr)] = np.log(v)
     return logD, Bp, ck, files_of
 
 
@@ -170,7 +176,8 @@ def flower(logD, Bp, files, seeds, f42, df_seed_only=False):
         F1=dict(T=dict(avg['T'], established=established(avg['T'])), X1=dict(avg['X1'], established=established(avg['X1']))),
         F2=dict(Q1=q1, Q1_answer=answer([v['verdict'] for v in q1.values()]), QX1=qx1, QX1_answer=answer([v['verdict'] for v in qx1.values()])),
         F3=dict(Q2=dict(avg['Q2'], verdict=widening(avg['Q2'])), QX2=dict(avg['QX2'], verdict=widening(avg['QX2']))),
-        F4=dict(S=dict(avg['S'], verdict=split(avg['S'], avg['T'])), C=avg['C'], X=avg['X'],
+        F4=dict(S=dict(avg['S'], verdict=split(avg['S'], avg['T'])[0], verdict_S_alone=split(avg['S'], avg['T'])[1],
+                       T_established=established(avg['T'])), C=avg['C'], X=avg['X'],
                 share=float(avg['C']['log'] / avg['T']['log']) if avg['T']['log'] != 0 else None),
         reported=dict(D_X_vs_D_M=avg['XM']), seeds=list(seeds), D_F_seed_42=f42)
     for q in ('Q2', 'QX2'):
@@ -198,7 +205,8 @@ def compare(load, new_seeds=NEW_SEEDS):
     for label, f42 in SETS.items():
         res['sets'][label] = flower(logD, Bp, files, seeds, f42)
         res['two_seeds'][label] = flower(logD, Bp, files, OLD_SEEDS, f42)
-        res['df_k_minus_1'][label] = verdicts(flower(logD, Bp, files, seeds, f42, df_seed_only=True))
+        cons = flower(logD, Bp, files, seeds, f42, df_seed_only=True)
+        res['df_k_minus_1'][label] = dict(verdicts=verdicts(cons), result=cons)
     vp, vs = verdicts(res['sets']['primary']), verdicts(res['sets']['sensitivity'])
     res['settled'] = {k: dict(primary=vp[k], sensitivity=vs[k], settled=vp[k] == vs[k]) for k in vp}
     res['seeds_needed_max'] = {q: _need_max(res['sets']['primary']['F3'][q]['seeds_needed'], res['sets']['sensitivity']['F3'][q]['seeds_needed'])
@@ -266,7 +274,7 @@ def main(argv=None):
               f"Q2 {f3['Q2']['log']:+.3f} [{f3['Q2']['lo']:+.3f}, {f3['Q2']['hi']:+.3f}] {f3['Q2']['verdict']} | "
               f"QX2 {f3['QX2']['log']:+.3f} [{f3['QX2']['lo']:+.3f}, {f3['QX2']['hi']:+.3f}] {f3['QX2']['verdict']} | F4 {r['F4']['S']['verdict']}")
     print('settled:', {k: v['settled'] for k, v in res['settled'].items()}, '| seeds needed (max over sets):', res['seeds_needed_max'])
-    print('df = k - 1 check:', res['df_k_minus_1'])
+    print('df = k - 1 check:', {k: v['verdicts'] for k, v in res['df_k_minus_1'].items()})
     print('seed SD (flowers):', {k: round(v['sd'], 4) for k, v in res['seed_sd'].items()})
     print('predictions held:', {k: v['held'] for k, v in res['predictions'].items()}, '| wrote', a.out)
 

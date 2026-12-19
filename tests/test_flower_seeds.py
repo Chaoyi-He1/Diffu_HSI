@@ -76,7 +76,9 @@ def test_verdicts_on_a_clear_world():
         assert p['F4']['S']['log'] == pytest.approx(2 * np.log(1.1) - np.log(1.21), abs=0.01)   # C = X: the split is even
         assert p['F4']['S']['verdict'] == 'both' and p['F4']['share'] == pytest.approx(0.5, abs=0.05)
     assert all(v['settled'] for v in r['settled'].values()) and r['k'] == 4 and r['seeds_needed_max'] == dict(Q2=4, QX2=4)
-    assert r['df_k_minus_1']['primary']['Q2'] == 'diffusion gains'
+    assert r['df_k_minus_1']['primary']['verdicts']['Q2'] == 'diffusion gains'
+    d = r['df_k_minus_1']['primary']['result']['F3']['Q2']
+    assert d['df'] == 3 and d['hi'] - d['lo'] > r['sets']['primary']['F3']['Q2']['hi'] - r['sets']['primary']['F3']['Q2']['lo']
     assert r['two_seeds']['primary']['seeds'] == [42, 43] and r['sets']['primary']['seeds'] == [42, 43, 44, 45]
 
 
@@ -110,7 +112,8 @@ def test_split_and_seeds_needed():
     # a clear centre part, but D_M's seeds scatter so much that T is not established: no 'centre'
     r = CF.compare(_world(base=dict(M=1.05, PF=1.2), seed={'M42': 1.2, 'M43': 0.9, 'M44': 1.15, 'M45': 0.85}))
     p = r['sets']['primary']
-    assert not p['F1']['T']['established'] and p['F4']['S']['lo'] > 0 and p['F4']['S']['verdict'] == 'both (T not established)'
+    assert not p['F1']['T']['established'] and p['F4']['S']['lo'] > 0 and p['F4']['S']['verdict'] == 'both'
+    assert p['F4']['S']['verdict_S_alone'] == 'centre' and p['F4']['S']['T_established'] is False
     e = dict(log=0.06, se_seed=0.06 / 2, se_cube=0.005, k=4, n_clusters=45)
     k = CF.seeds_needed(e)
     assert k > 4 and stats.t.ppf(0.975, 200) * np.sqrt(0.005 ** 2 + 0.06 ** 2 / k) < 0.06 * 1.2
@@ -128,6 +131,24 @@ def test_records_that_do_not_belong_together_are_refused():
         return dict(rec, setting=dict(sigma=0.2)) if name.startswith('p3f_PF_s45') else rec
     with pytest.raises(ValueError, match='noise'):
         CF.compare(other)
+
+    def nan(name):
+        rec = load(name)
+        if name == 'p3f_X_s45_on_F_device1_40_main':
+            L = list(rec['per_cube']['L']['rmse_pct']); L[3] = float('nan')
+            rec = dict(rec, per_cube=dict(rec['per_cube'], L=dict(rmse_pct=L)))
+        return rec
+    with pytest.raises(ValueError, match='L differs'):
+        CF.compare(nan)
+
+    def nan_d(name):
+        rec = load(name)
+        if name == 'p3f_F_s44_on_F_device1_20_main':
+            D = list(rec['per_cube']['D']['rmse_pct']); D[0] = float('nan')
+            rec = dict(rec, per_cube=dict(rec['per_cube'], D=dict(rmse_pct=D)))
+        return rec
+    with pytest.raises(ValueError, match='non-finite'):
+        CF.compare(nan_d)
 
     def mixed(name):
         rec = load(name)
@@ -156,6 +177,7 @@ def test_optional_extension_to_six_seeds():
     r = CF.compare(_world(seeds=seeds), new_seeds=(44, 45, 46, 47))
     assert r['k'] == 6 and r['sets']['primary']['F1']['T']['k'] == 6 and r['two_seeds']['primary']['F1']['T']['k'] == 2
     assert 'M_s47' in r['checkpoints'] and len(r['checkpoints']) == 4 * 6 + 1
+    assert r['sets']['primary']['F3']['Q2']['seeds_needed'] == 6                  # the search starts at the k in use
 
 
 def test_report_is_written_once(tmp_path):

@@ -181,4 +181,12 @@ The report grades each prediction.
 
 ## 7. Rulings
 
-None yet.
+1. **(2026-12-19, before any training finished and before any p3f record.) F4's verdict field and the code review.**
+   - **F4.** F4's verdict is one of "centre", "mixing" or "both". When S's interval excludes 0 but T is not established, the
+     verdict is "both", and the report keeps the qualifier in separate fields: the verdict S alone would give, and whether T is
+     established. "Settled" and prediction 4 compare the verdict field. This replaces the label "both (T not established)" of §3,
+     which would have made two "both" verdicts count as different.
+   - **Code review.** The review also led to two code changes:
+     - the report keeps the intervals of the df = k − 1 check, not only its verdicts;
+     - the "seeds needed" search starts at the number of seeds in use (6 with the extension);
+     - a NaN in L, D or B⁺ now fails the integrity check (it used to pass the L comparison silently).
