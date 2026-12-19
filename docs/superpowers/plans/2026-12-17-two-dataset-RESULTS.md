@@ -32,6 +32,11 @@ trained on both (9,000 + 9,000 patches per epoch, no domain label).
    The pre-registered rule calls both domains "mostly the centre" (share 0.59 and 0.54), by a margin far below the
    seed-to-seed variation seen in this project, so which part is larger is not established.
 
+(Since the evening of 2026-12-19, §10: the answers to Q1 and Q2 are unchanged on two seeds, and a mixture-prior joint
+regressor also loses. By the seed repeat's yardstick, applied post hoc, items 1 and 3 are established on HSI-Drive. On the
+flowers, item 1 holds at 40 dB and is borderline elsewhere, and item 3 points the same way but is within the regressors'
+seed variation. Several statements of §9 do not survive two seeds.)
+
 ## 2. The numbers
 
 | test domain | setting | L_spec / D_spec / B⁺_spec | L_M / D_M / B⁺_M | D_M / D_spec ± SE (log) | B⁺_M / B⁺_spec ± SE (log) | B⁺_M / D_M ± SE (log) | B⁺_spec / D_spec ± SE (log) |
@@ -286,3 +291,55 @@ One seed per network, so the ordering of the two parts is not established. D_F i
 machine and commit, epoch 85 against 96); its training acts as an extra seed-like source on F only. T = C + X is one
 path: the mixing cost under the specialists' centres or a mixture prior is not identified. The control does not
 separate the linear centre from the scale map.
+
+## 10. Addendum of 2026-12-19 (evening): two seeds and the mixture-prior regressor
+
+Two later experiments bear on this note:
+- the seed repeat (`2026-12-19-seed-repeat-RESULTS.md`): a seed-43 run of every regressor and a rerun of D_F's seed-42
+  recipe on this machine;
+- Phase 3e (`2026-12-19-mixture-prior-RESULTS.md`): a joint regressor D_X centred on a mixture of the two specialists'
+  priors.
+
+Both were pre-registered.
+
+- **Q1 and Q2 on two seeds** (each regressor averaged over its two seeds; B⁺ one seed).
+  - Q1 is "no"; Q2 is "diffusion gains", F −0.074 ± 0.014 and V −0.268 ± 0.036.
+  - The cell Q1 F 30 dB moves from "no" to "undecided". By the seed-repeat spec §5, its seed-42 verdict stands as taken
+    and is marked not robust to the regressor's seed.
+- **Seed variation is large.**
+  - A regressor's seed-43 run differs from its seed-42 run by 1.4–14 % on the same cubes (SNR-averaged; up to 27 % in a
+    single setting). The seed SD of a network's mean log RMSE is 0.063 on F and 0.032 on V.
+  - D_F's seed-42 run is the best of three runs of its recipe: the same seed rerun on this machine is 4.9 % worse, and
+    seed 43 is another 8.8 % worse.
+- **By the seed repeat's yardstick** (differences within 2 seed SDs are not read as design effects; applied post hoc):
+  - **HSI-Drive, beyond seed variation:** the joint regressor's loss (T 1.348 on two seeds, 9 SDs) and the move towards
+    diffusion (Q2 V, z 5.0–5.5 with seed and cube variation combined).
+  - **Flowers:**
+    - Q2 F is within it (z 1.2–1.5). With D_F's seed-43 run and D_M's seed-42 run (post hoc), Q2 F reads +0.013 ± 0.014.
+    - T 1.102 is on the border (1.6–2.0 SDs, depending on σ).
+    - The Q1 cell at 40 dB ("no") is beyond it under every choice of σ (2.5–2.9).
+  - So §1 items 1 and 3 hold for HSI-Drive. On the flowers, item 1 holds at 40 dB and is borderline elsewhere. Item 3
+    points the same way at both seeds but is not established.
+- **§9 on two seeds.** "Which part is larger is not established" stands (not settled on either domain; seed-averaged
+  share F 0.74, V 0.63). The pre-registered reading for that outcome is "both, about half each". Post hoc, from the eight
+  choices of one seed per network:
+  - On V both parts are clearly positive in every choice of one seed per network.
+  - On F, two seeds determine neither the split nor the signs of C and X.
+- **Statements of §9 that do not survive two seeds:**
+  - §9.1 "both parts large and clearly positive": not on F.
+  - §9.2, V 60 dB: the control's gain does not repeat (post hoc, seed 43: C +0.007 ± 0.014). The other prediction of the
+    scale-map mechanism offered for it, C growing as the SNR falls on V, still holds.
+  - §9.2 "the irregularity is the specialist's": the large flower C at 40 dB repeats at both seeds (C(40) much larger
+    than C(30)), so it is not a property of one run. A weak post hoc hint of the cause:
+    - against B⁺_F, from 60 to 40 dB, the networks with the flower prior move by −0.05 to +0.04, while the pooled-prior
+      networks rise by +0.05 to +0.14;
+    - L_pooled / L_R1 peaks at 40 dB (1.37).
+  - §9.4 "the mixing part alone is larger than the diffusion prior's joint loss": on F they are now about equal
+    (2.6 % against 2.3 %); on V it holds (11.6 % against 3.1 %). The post hoc "Q2 if only X" on F becomes −0.002 ± 0.012.
+- **§9.4's open question, tested by Phase 3e.** A joint regressor with the specialists' priors as a mixture, which in
+  effect knows each test cube's dataset, still loses to the specialists (QX1 "no"). Its comparison with the joint
+  diffusion prior still moves towards diffusion (QX2 "diffusion gains" on both datasets, at seed 42 and on two seeds),
+  but beyond seed variation on HSI-Drive only.
+  - On HSI-Drive the better centre recovers part of D_M's loss: 62 % at seed 42 (pre-registered), about half on two
+    seeds (post hoc).
+  - On the flowers it recovers none.

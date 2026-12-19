@@ -435,6 +435,8 @@ $PY docs/analysis/phase3_page/build_page.py --lang zh
 | Phase 3b | `specs/2026-11-16-b-plus-and-zero-shot-generality-design.md`（含两次裁定） | `plans/2026-11-16-b-plus-and-generality-RESULTS.md` |
 | Phase 3c | `specs/2026-12-17-noisy-downsampling-trained-regressor-design.md` | `plans/2026-12-17-noisy-downsampling-trained-regressor-RESULTS.md` |
 | Phase 3d | `specs/2026-12-17-two-dataset-design.md`（含两次裁定） | `plans/2026-12-17-two-dataset-RESULTS.md` |
+| Phase 3e | `specs/2026-12-19-mixture-prior-regressor-design.md` | `plans/2026-12-19-mixture-prior-RESULTS.md` |
+| 种子重复 | `specs/2026-12-19-seed-repeat-design.md` | `plans/2026-12-19-seed-repeat-RESULTS.md` |
 
 以上路径都在 `docs/superpowers/` 下。Phase 3 的执行账本（全部裁定）在
 `results/residual_warmstart/sensor/sdd_archive/2026-11-04-sensor-degradation-diffusion/progress.md`。
@@ -442,10 +444,10 @@ $PY docs/analysis/phase3_page/build_page.py --lang zh
 
 ---
 
-## 12. 2026-12-18 / 12-19 补充：Phase 3c、Phase 3d 和对照实验
+## 12. 2026-12-18 / 12-19 补充：Phase 3c、Phase 3d、对照实验、Phase 3e 和种子重复
 
 由 12-17 接手的 Claude Code 会话完成，在分支 `phase3c-downsample-regressor` 上。写这一节时该分支还没有合并到 `master`，也没有推送。
-两组实验都先提交了预注册，再训练和评测。全部数字和核对过程见 §11 里两份结果笔记。
+每组实验都先提交了预注册，再训练和评测：Phase 3c、Phase 3d（含对照实验）、Phase 3e 和种子重复。全部数字和核对过程见 §11 里的四份结果笔记。
 
 ### 12.1 Phase 3c：带噪声的空间降采样，回归器专门训练
 
@@ -478,7 +480,7 @@ $PY docs/analysis/phase3_page/build_page.py --lang zh
   只用一个数据集、但换成合并先验训练的回归器，已经比专门模型差 9 %（花）和 15 %（HSI-Drive）；联合回归器再差 6 % 和 12 %。两部分都在各自标准误的 7 倍以上。
   预注册规则判为“主要是先验”（规格里叫 centre；先验部分占 0.59 和 0.54），但区间下限只比 0.5 高 0.004 和 0.002：对照模型误差按比例低 0.05 %（花）或 0.04 %（HSI-Drive）判定就变成“两者都有”。
   传感器回归器没做过种子重复；唯一有测试记录的重复（另一个任务的 B-track 回归器）在同样 50 个测试 cube 上差 1.6 %（选定轮次）和 0.4 %（第 100 轮），
-  所以哪一部分更大没有定论。HSI-Drive 的 60 dB 上对照模型反而比专门模型好 5 %，起点却更差，怀疑是尺度图改变了各信噪比的训练权重，未验证。
+  所以哪一部分更大没有定论（12-19 晚已做种子重复，两个种子下仍分不出，见 §12.5）。HSI-Drive 的 60 dB 上对照模型反而比专门模型好 5 %，起点却更差，怀疑是尺度图改变了各信噪比的训练权重，未验证。
   **含义：**“数据变宽对扩散有利”有相当一部分来自这个回归器的设计。按预注册的后果，在试过起点更好的联合回归器（混合先验做起点）之前，
   这个结论只对这个回归器成立，不能推广；判定读成“两者都有”也一样。
 - **没见过的数据集，两类模型都失效**：花的模型用到 HSI-Drive 上，D 和 B⁺ 的误差都是专门模型的 4–5.5 倍，B⁺ 的 cov90 掉到 0.29–0.46。
@@ -502,12 +504,44 @@ $PY docs/analysis/phase3_page/build_page.py --lang zh
 | HSI-Drive 数据（只在磁盘上） | 数据根目录的上一级 `HSI-Drive/`：原始压缩包、`v1_1/`、切好的块 `patches31/`（约 12 GB） |
 | 训练曲线上传 | `scripts/wandb_mirror.py`，从训练日志镜像到 wandb，不改训练进程；实体名不写进仓库 |
 | 对照实验 | 训练 `runs/regress_fam_l1_{flower,drive}_pooledprior_b64/`（只在磁盘上）；评测队列 `scripts/sensor/queue_centre_control.py`；比较脚本 `scripts/sensor/compare_centre_control.py`，报告 `sensor/report__p3d_centre_control.json` |
-| 结果页面 | `docs/phase3cd_results.zh.html`，由 `docs/analysis/phase3cd_page/build_page.py` 从四份报告生成（少数背景数字是手写的，页脚列出了来源）；线上版本 `https://claude.ai/artifact/Q7bgcqwPUtfHivVrwQEDUe`（只有中文版） |
+| Phase 3e（混合先验） | 先验 `linear_prior_mix_flower_drive.npz`（只在磁盘上，由 `scripts/sensor/make_mixture_prior.py` 生成一次）；配置 `sensor/config_flower_drive_mix.json`；混合先验下的起点和尺度图 `data_loader/mixture_mmse.py`（数据集里的分支在 `data_loader/hfd_sensor_sim.py`）；队列 `scripts/sensor/queue_mixture_prior.py`；比较 `scripts/sensor/compare_mixture_prior.py`，报告 `sensor/report__p3e_mixture_prior.json`；监控诊断 `scripts/sensor/diag_mixture_monitoring.py`，`sensor/diag__p3e_monitoring.json`；训练 `runs/regress_fam_l1_flowerdrive_mixprior_b64/` |
+| 种子重复 | 训练 `runs/*_s43_b64/` 和 `runs/regress_fam_l1_flower_rerun_b64/`（只在磁盘上）；队列 `scripts/sensor/queue_seed_repeat.py`；比较 `scripts/sensor/compare_seed_repeat.py`，报告 `sensor/report__p3s_seed_repeat.json`；参数核对 `scripts/sensor/check_run_args.py`（结果在 `args_checks/`） |
+| 结果页面 | `docs/phase3cd_results.zh.html`，由 `docs/analysis/phase3cd_page/build_page.py` 从六份报告和 `diag__p3e_monitoring.json` 生成（D_X ÷ D_M 的同种子对比直接由评测记录算出）（少数背景数字是手写的，页脚列出了来源）；线上版本 `https://claude.ai/artifact/Q7bgcqwPUtfHivVrwQEDUe`（只有中文版） |
 
-### 12.4 接下来
+### 12.4 Phase 3e：以混合先验为起点的联合回归器（12-19）
 
-1. §9 的种子重复仍然是最该做的。对照实验的判定差距（0.05 %）远小于种子波动，五个回归器（D_F、D_V、D_M 和两个对照）各再训练一个种子，才能说清两部分谁大。
-2. 用混合先验（两个高斯）做起点的联合回归器：回答“设计更好的回归器在数据变宽时是否仍然输给扩散”。需要新代码（混合先验下的线性估计和尺度图）和预注册。
-3. 把起点和尺度图分开的对照：合并先验的起点配专门先验的尺度图，检验 HSI-Drive 60 dB 的反常。
-4. 用户还没有决定是否加入 HSI-Drive v2（752 个 cube，在用户的云盘里，不在磁盘上）。
+结果笔记 `docs/superpowers/plans/2026-12-19-mixture-prior-RESULTS.md`。联合回归器 D_X 的起点和尺度图来自两个专门先验组成的混合先验，
+每个 cube 的权重由读数算出。测试时 500 个 cube-设置里有 497 个完全落在自己的数据集上，所以 D_X 实际上知道 cube 属于哪个数据集，B⁺_M 不知道。
 
+- **仍然比专门模型差**（QX1 否）：按信噪比平均，种子 42 时花 1.197、HSI-Drive 1.099，两个种子 1.129 和 1.158。
+- **数据变宽仍然对扩散有利**（QX2，主问题）：两个数据集都是"扩散得益"，种子 42 时为 −0.157 和 −0.064，两个种子 −0.098 和 −0.116。
+- **更好的起点在 HSI-Drive 上有用，在花上没用**：HSI-Drive 上 D_X 比 D_M 好 14 %（种子 42 和种子 43 都是）。
+  D_M 相对专门模型的损失补回了：种子 42 时 62 %（预注册的值），两个种子平均约一半（事后计算）。
+  花上 D_X 不比 D_M 好：种子 42 和种子 43 分别为 1.039、1.009，两个种子平均 1.024。可它的起点误差低 11–27 %。原因没有检验，有三种可能：共享权重、快照模式下数据集判错的训练样本、L1 损失按 1/尺度加权。
+- 四条预测全部落空。
+- **但按种子重复的标准（事后计算），只有 HSI-Drive 上的 QX2 超出种子波动**，花上只是同方向的迹象（见 §12.5）。
+
+### 12.5 种子重复（12-19）
+
+结果笔记 `docs/superpowers/plans/2026-12-19-seed-repeat-RESULTS.md`。六个回归器各加一个种子 43，另在本机用 D_F 的种子 42 配方重训一次。
+
+- **种子波动比预想大得多**：同一网络换种子，在同样的测试 cube 上差 1.4–14 %（信噪比平均），种子标准差花 0.063、HSI-Drive 0.032（对数尺度），预测是不超过 0.01。
+  D_F 的种子 42（另一台机器）是同配方三次里最好的一次：本机同种子重训差 4.9 %，种子 43 再差 8.8 %。
+- **3d 和 3e 的答案在两个种子上都不变**：Q1、QX1 否；Q2、QX2 两个数据集都是"扩散得益"。
+- **按预注册的标准（差别在 2 个种子标准差以内不算设计效应；事后计算）**，两个数据集不一样：
+  - HSI-Drive：都超出种子波动。3d 的联合回归器损失 9 σ，Q2 的 z 为 5.0–5.5；3e 的 D_X 损失 4.6 σ，QX2 的 z 只有 2.3–2.6，勉强超出。
+  - 花，"数据变宽对扩散有利"：Q2、QX2 的 z 为 1.2–1.95，不论 σ 怎么取都在波动以内。
+  - 花，联合回归器的损失：在边界上。四个信噪比平均是 1.6–2.5 σ（取决于 σ 的取法）；3d 的 40 dB 格子无论怎么取都超出（2.5–2.9）。
+  - 所以："一个回归器管两个数据集更差"在 HSI-Drive 上成立，在花上 40 dB 成立、其余在边界上。"数据变宽对扩散有利"在 HSI-Drive 上成立，在花上只是同方向、没有确立。
+- **对照实验（§12.2）"哪部分更大"仍然分不出来**，按预注册读作"两者都有，约各一半"。事后看 8 种单种子组合：花上两个种子甚至定不了两部分的正负；HSI-Drive 上两部分都明显为正，合并先验约占 0.63。
+  §12.2 里 HSI-Drive 60 dB 的反常没有在种子 43 上重复。
+- 扩散先验没有重复，所有涉及 B⁺ 的判定仍然只有一个种子。
+- 我的一个失误：启动脚本有竞争，D_V|P 种子 43 和 D_X 种子 43 共用了 GPU 3（D_V|P 的整个训练、D_X 的前 50 轮），违背了"有人用就等"的做法。训练日志没有异常：没有跳步，没有非有限值，每轮用时正常。
+
+### 12.6 接下来
+
+1. 花上的结论被种子波动淹没。要在花上下结论，需要更多种子（例如每个网络 3–4 个），或者先找出为什么花的单数据集回归器波动这么大。
+2. 扩散先验也没有重复过种子；B⁺ 那一侧的波动未知。
+3. 检验花上 D_X 为什么没受益：用数据集标签作权重训练 D_X，和/或把两个数据集的损失权重拉平；每组至少两个种子，先预注册。
+4. 把起点和尺度图分开的对照：合并先验的起点配专门先验的尺度图。原来是为了检验 HSI-Drive 60 dB 的反常，这个反常在种子 43 上已经不出现，这条的动机变弱。
+5. 用户还没有决定是否加入 HSI-Drive v2（752 个 cube，在用户的云盘里，不在磁盘上）。
