@@ -21,11 +21,16 @@ trained on both (9,000 + 9,000 patches per epoch, no domain label).
 2. **The joint diffusion prior loses almost nothing**: −3 to +9 % on the flowers, +2 to +4 % on HSI-Drive (none of the
    four HSI-Drive differences reaches 2 SE).
 3. **So the widening moves the comparison towards diffusion** (Q2: diffusion gains on both domains, B⁺ / D falls by
-   11 % on F and 20 % on V). The whole movement is the regressor getting worse, not the prior getting better.
+   11 % on F and 20 % on V). The whole movement is the regressor getting worse, not the prior getting better. This holds
+   for this regressor's parametrisation; by §9.4 it is not supported beyond it until a better-centred joint regressor is
+   tried.
 4. **As the single model for both** (Q3): B⁺ is better from 40 dB down on the flowers and from 30 dB down on HSI-Drive,
    and on device 2; at 60 dB the regressor ties on the flowers and is 18 % better on HSI-Drive.
-5. **Why the joint regressor loses was not separated** (§5): its starting point, the linear estimate under one pooled
-   Gaussian prior, is itself 15–65 % worse than under the specialists' priors.
+5. **Why the joint regressor loses: the pooled prior and the mixing, about half each** (§9, the control added on
+   2026-12-19). A regressor trained on one domain with the pooled prior (its linear centre and its scale map) already
+   loses 9 % (F) and 15 % (V); adding the second domain costs another 6 % and 12 %. Both parts are 7-11 SE from zero.
+   The pre-registered rule calls both domains "mostly the centre" (share 0.59 and 0.54), by a margin far below the
+   seed-to-seed variation seen in this project, so which part is larger is not established.
 
 ## 2. The numbers
 
@@ -105,7 +110,9 @@ A prior from the wrong dataset fails as badly as a regressor from the wrong data
 
 The expectation behind predictions 1 and 2, written in the spec (§1), was that the conditional mean under the mixed
 distribution is still the optimal point estimate, so a regressor should not lose by seeing two domains. That argument
-is about the optimum; the trained joint regressor is 4–46 % from its specialists.
+is about the optimum; the trained joint regressor is 4–46 % from its specialists. The control of §9 shows that about
+half of that gap appears with one domain only, from the pooled Gaussian prior; the cost of seeing two domains (the mixing
+part) is 6 % (F) and 12 % (V), still not zero.
 
 ## 5. What is and is not shown
 
@@ -122,9 +129,11 @@ is about the optimum; the trained joint regressor is 4–46 % from its specialis
   or none) might remove; (b) one network of this size covers two domains less well as a regressor than as a denoiser.
   Per cube, the regressor's loss and the centre's loss are correlated on V (r = +0.50 to +0.76 over the five settings)
   and not consistently on F (−0.41 to +0.43); this was looked at after the fact and does not decide between (a) and (b).
-- **A control that would separate them** (not run, not pre-registered): specialists trained on one domain but centred
-  on the pooled prior. If they lose as much as the joint regressor, the centre is the cause; if they match the
-  specialists, the mixing is.
+  (Since 2026-12-19, §9: both readings contribute. The pooled prior, centre and scale map together, and the mixing each
+  account for about half of the joint regressor's loss; which is larger is not established.)
+- **A control that would separate them**: specialists trained on one domain but centred on the pooled prior. It was
+  pre-registered afterwards (spec §8) and trained on 2026-12-18/19. Result (§9): both readings contribute, about half
+  each; the pre-registered verdict "mostly the centre" holds only by a margin below seed variation.
 - The training itself gives no sign of a fault: no skipped step, the joint runs see each domain as often as the
   specialists (2,250 against 1,125 steps per epoch), the selected epochs are late in all three regressors (85, 98, 99)
   and the training arguments of the new runs differ from the Phase 3 runs only in data, prior and config.
@@ -154,3 +163,126 @@ Records `sensor/eval/p3d_{F_on_V,V_on_V,M_on_F,M_on_V}_{device1_60,…,device2_3
 from a frozen export of a12d116); the flower specialists on flower cubes are the Phase 3 / 3b records
 `e1_dev1_seq_*`, `e2_device2_sequential_30_*`. Training code 27a0e15. Checkpoints (not in git) under
 `runs/{regress_fam_l1,uncond_x0}_{drive,flowerdrive}_b64/`. Training curves: wandb project `Diffu_HSI`.
+
+## 9. Addendum of 2026-12-19: the centre control
+
+Pre-registration: spec §8 (commit 18ae9bf, before either network was trained). Code 584b211 (committed before either
+training finished); report `sensor/report__p3d_centre_control.json` (written once by the queue). Two regressors trained
+like D_V and D_M but on one domain each with the pooled prior: D_F|P (`runs/regress_fam_l1_flower_pooledprior_b64`,
+epoch 96 by monitoring loss) and D_V|P (`runs/regress_fam_l1_drive_pooledprior_b64`, epoch 99), 5.3 GPU-hours each, no
+skipped step. The pooled prior replaces two things at once: the linear centre (D's input) and the scale map (the
+posterior std that D's input carries and its L1 target is divided by). Spec §8.1 names both; "centre" below means both.
+Per cube, C = log(D_control / D_spec) is the centre part, X = log(D_M / D_control) the mixing part, T = C + X the
+total of §3.
+
+### 9.1 Result
+
+| domain | T (D_M / D_spec) | C (D_control / D_spec) | X (D_M / D_control) | share = C / T, 95 % cluster-bootstrap interval | verdict |
+|---|---|---|---|---|---|
+| F | 1.152 (+0.141 ± 0.012) | 1.087 (+0.083 ± 0.010) | 1.060 (+0.058 ± 0.007) | 0.587 [0.5036, 0.6679] | centre |
+| V | 1.283 (+0.249 ± 0.027) | 1.145 (+0.136 ± 0.018) | 1.120 (+0.114 ± 0.011) | 0.544 [0.5018, 0.5799] | centre |
+
+(Each cube's log ratios averaged over the four device-1 SNRs; ratio = exp of the mean, ± its clustered SE.)
+
+**What is robust:** both parts are large and clearly positive (C and X are 7-11 SE from zero on both domains), and
+prediction 1 failed by more than any plausible noise (§9.3).
+
+**What is not:** the pre-registered verdict "mostly the centre". The interval's lower end is 0.0036 (F) and 0.0018 (V)
+above 0.5. A uniform 0.05 % (F) or 0.04 % (V) lower error of the control turns the verdict into "both"; 1.2 % and 1.1 %
+put the point share below one half. The interval covers the sampling of test cubes, not retraining. No sensor regressor
+of this project was ever trained twice. The only seed repeat with per-network test records is the B-track regressor of
+another task (near noise-free ×4 spatial down-sampling, seeds 42 and 43). On these same 50 F test cubes it differs by
+1.6 % at its selected epoch (mean per-cube log ratio −0.0164 ± 0.0061) and by 0.4 % at epoch 100 (0.5 % on all 200 gate
+cubes at the selected epoch). All of these exceed the first margin (0.05 % / 0.04 %); only the 1.6 % exceeds the second
+(1.2 % / 1.1 %). It gives the order of magnitude only. Several equally reasonable aggregations, not pre-registered, give
+"both": the ratio of mean RMSEs per SNR (F 0.577 [0.480, 0.668], V 0.482 [0.394, 0.543]), a cube-level bootstrap on V
+([0.471, 0.603]), and leaving out one of the four SNRs (three of four cases on each domain). Others do not: the standard
+few-cluster corrections on V's 12 runs put its lower end at about 0.5 (0.498 to 0.503 across the corrections and
+bootstrap seeds). The fair reading is: the pooled prior and the mixing each account for about
+half of the joint regressor's loss; which one is larger is not established.
+
+### 9.2 Per setting (reported, not judged)
+
+| setting | D: spec / control / joint | L: specialist's prior / pooled prior | C: control / spec | X: joint / control | T |
+|---|---|---|---|---|---|
+| F 60 dB | 1.055 / 1.093 / 1.095 | 1.074 / 1.282 | 1.032 (+0.031 ± 0.014) | 1.008 (+0.008 ± 0.017) | 1.040 |
+| F 40 dB | 1.815 / 2.045 / 2.148 | 2.604 / 3.596 | 1.141 (+0.132 ± 0.016) | 1.052 (+0.051 ± 0.010) | 1.200 |
+| F 30 dB | 2.435 / 2.524 / 2.741 | 4.109 / 5.216 | 1.043 (+0.042 ± 0.010) | 1.085 (+0.082 ± 0.011) | 1.132 |
+| F 20 dB | 3.080 / 3.465 / 3.804 | 6.314 / 7.269 | 1.135 (+0.126 ± 0.016) | 1.098 (+0.093 ± 0.008) | 1.246 |
+| F device 2, 30 dB | 3.992 / 4.597 / 4.621 | 5.000 / 5.657 | 1.148 (+0.138 ± 0.013) | 1.008 (+0.008 ± 0.012) | 1.157 |
+| V 60 dB | 1.067 / 0.995 / 1.112 | 1.279 / 1.537 | **0.954** (−0.047 ± 0.013) | 1.123 (+0.116 ± 0.014) | 1.071 |
+| V 40 dB | 1.768 / 1.961 / 2.149 | 2.445 / 3.368 | 1.169 (+0.156 ± 0.023) | 1.110 (+0.104 ± 0.012) | 1.298 |
+| V 30 dB | 2.085 / 2.411 / 2.616 | 3.089 / 4.640 | 1.214 (+0.194 ± 0.023) | 1.097 (+0.092 ± 0.012) | 1.331 |
+| V 20 dB | 2.561 / 3.148 / 3.592 | 4.267 / 7.035 | 1.271 (+0.240 ± 0.025) | 1.152 (+0.141 ± 0.012) | 1.464 |
+| V device 2, 30 dB | 2.464 / 3.768 / 3.974 | 3.327 / 5.431 | 1.613 (+0.478 ± 0.043) | 1.056 (+0.055 ± 0.018) | 1.705 |
+
+- **V at 60 dB:** the control is 5 % better than the V specialist (geometric mean of per-cube ratios; 6.7 % by mean RMSE), in 35 of 50
+  cubes and with mean C < 0 in 11 of 12 runs, although its linear estimate is worse in 47 of 50 cubes. So it is a
+  property of the trained network, not test-cube noise, and not a better centre. A candidate mechanism, untested: the
+  scale map. In sequential mode it is a per-band constant per SNR that divides the L1 target, so it sets how training
+  weights each SNR. The ratio of mean 1/s at 60 dB to that at 20 dB (64 bands) is 3.5 under the V prior and 5.5 under the
+  pooled prior (5.4 under the F prior): the pooled prior shifts V's training towards high SNR, which fits a gain at 60 dB
+  and a C that grows as the SNR falls (−0.047, +0.156, +0.194, +0.240). Retraining variation is not excluded. Post hoc,
+  without the 60 dB cell V's share would be 0.636 [0.597, 0.673] and F's 0.571 [0.485, 0.642]; leaving out any other
+  single SNR gives "both" on V.
+- **F's C is irregular across SNR** (40 dB +0.132, 30 dB +0.042). Against the fixed reference B⁺_F, mean log(D / B⁺_F)
+  at 60/40/30/20 dB is +0.017 / −0.038 / +0.095 / +0.099 for D_F (with −0.025 at 50 dB), but smooth for D_F|P
+  (+0.048 / +0.094 / +0.137 / +0.226) and D_M (+0.056 / +0.145 / +0.219 / +0.319). The irregularity is the specialist's;
+  with one run its cause cannot be identified.
+- On device 2 (no network trained on it) nearly all of the loss is the centre's.
+
+### 9.3 The predictions of spec §8.4
+
+| | prediction | outcome |
+|---|---|---|
+| 1 | mostly the mixing (share < 0.5) on both domains, D_control / D_spec ≤ 1.10 (F) and ≤ 1.15 (V) at every device-1 SNR | **failed**: share 0.59 / 0.54; the ratio reaches 1.14 (F, 40 dB) and 1.27 (V, 20 dB) |
+| 2 | C largest at 20 dB on both domains | V yes. F formally no: C at 40 dB exceeds C at 20 dB by 0.006 ± 0.015 (a tie) |
+
+The reasoning behind prediction 1, that a network seeing one domain learns that domain's prior on top of a wider
+centre, did not hold for this recipe: the same network, data and training length lose 9-15 % when the centre and scale
+map come from the pooled prior.
+
+### 9.4 What it means for "widening favours diffusion"
+
+About half of the joint regressor's loss (T), and so a large part of the Phase 3d movement towards diffusion, comes
+from this regressor's parametrisation: its input and its training target both depend on one Gaussian prior, which fits
+two domains badly. Whether a better-designed joint
+regressor (a mixture-prior centre, or none) still loses to the diffusion prior was not tested. The mixing part alone (post hoc comparison: 6 % on F, 12 % on V)
+is larger than the diffusion prior's own joint loss (2 %, 3 %).
+
+Post hoc arithmetic, not a result: if the joint regressor lost only X, Q2's delta (prior's joint loss − X, four device-1
+SNRs) would be −0.036 ± 0.014 on F and −0.083 ± 0.028 on V (B⁺ / D falling by about 3 % and 8 % instead of 11 % and
+20 %). It assumes the joint model could use each domain's own prior, which it cannot without a domain label; X was
+measured with the pooled prior in place, and the mixing cost under another centre is not identified; it inherits the
+single-seed variation of the four networks involved per domain (B⁺_M, B⁺_spec, D_M, D_control).
+
+The consequence pre-registered for "mostly the centre" (spec §8.4) applies whether the verdict is read as "centre"
+or as "both" (§8.4 names no consequence for "both"; this extension is ours): "widening the data favours diffusion" is not
+supported, beyond this regressor, until a joint regressor with a better centre has been tried.
+
+### 9.5 Checks
+
+Run as four independent, read-only checks (separate code, no GPU) on 2026-12-19.
+
+- Every number, SE, interval, verdict and prediction flag of the report was recomputed from the 30 records: equal
+  (largest relative difference 3e-15; the bootstrap reproduced to 1e-16, and its lower ends stay above 0.5 for 500
+  other seeds, F 0.5002-0.5074, V 0.5001-0.5042).
+- Integrity: L of each control record equals L of the joint record cube by cube (largest difference 0); the three
+  records of a cell share sigma, R and the noise seed scheme; the control files equal the test lists in order.
+- Provenance: the controls' arguments differ from D_V / D_M only in prior, sensor config, file list, save directory and
+  device; the evaluated epochs are the lowest-monitoring-loss epochs; checkpoint sha256 match the records; the training
+  code is identical between the D_V / D_M export (27a0e15) and the control export (18ae9bf).
+- No leakage: no F test cube or test source image is in a training split; the V test runs share no run with training or
+  monitoring (3 of 12 test runs share a scene code with training runs, as the run-wise split allows).
+- D_F, trained and evaluated at an older commit on another machine: L recomputed on this machine for all 50 F test cubes
+  at all five settings equals its records (largest difference 6.6e-7); D re-run on the CPU for 3 cubes per domain at
+  60 and 20 dB for all six regressor-domain pairs (five networks, D_M on both domains; 36 values, D_F included) equals the records within 5.6e-4 (relative 1.5e-4).
+- Not verified: the content of D_F's training data on the other machine (only the file names match); the run-to-run
+  variance of this recipe.
+
+### 9.6 Limits
+
+One seed per network, so the ordering of the two parts is not established. D_F is not a paired twin of D_F|P (other
+machine and commit, epoch 85 against 96); its training acts as an extra seed-like source on F only. T = C + X is one
+path: the mixing cost under the specialists' centres or a mixture prior is not identified. The control does not
+separate the linear centre from the scale map.

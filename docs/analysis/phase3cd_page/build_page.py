@@ -1,7 +1,12 @@
 """Build the Phase 3c / 3d results page (Chinese) from the once-written reports.
 
-Every number on the page is read from results/residual_warmstart/sensor/report__p3c_downsample_DT.json,
-report__p3c_downsample_DT_ep100.json and report__p3d_two_domains.json; nothing is typed by hand.
+Most numbers on the page are read from results/residual_warmstart/sensor/report__p3c_downsample_DT.json,
+report__p3c_downsample_DT_ep100.json, report__p3d_two_domains.json and report__p3d_centre_control.json. Typed by hand, and
+listed in the page's footer: SEED, the B-track d = 4 regressor's seed-to-seed difference (seed 43 against 42, mean per-cube
+log ratio on the 50 test cubes -0.0164 at the selected epoch 17 and -0.0039 at epoch 100, -0.0048 on all 200 cubes; records
+results/residual_warmstart/eval/regress/d4/*__checkpoint_epoch_{17,100}__direct.json); selected epochs and training times
+(training logs); and the facts from the independent verification of 2026-12-19 (3d results note, section 9): 11 of 12 runs,
+the scale-map weight ratio, the post hoc aggregations, the 36 re-run values and the L recheck.
 
     python docs/analysis/phase3cd_page/build_page.py            # writes docs/phase3cd_results.zh.html
 """
@@ -333,6 +338,8 @@ def build():
     c, ce, d = load('report__p3c_downsample_DT.json'), load('report__p3c_downsample_DT_ep100.json'), load('report__p3d_two_domains.json')
     cs, ces = c['settings'], ce['settings']
     Q1, Q2, Q3, M, X = d['Q1'], d['Q2'], d['Q3'], d['means'], d['cross']
+    cc = load('report__p3d_centre_control.json')
+    CD, CC, CM = cc['domains'], cc['cells'], cc['means']
 
     # ---- numbers used in the prose
     diffs = [-cs[k]['DT_vs_Bp']['diff'] for k, _ in STRIDE]
@@ -349,6 +356,23 @@ def build():
     p0 = lambda r: f'{abs(r - 1) * 100:.0f}'
     v60 = Q3['V_device1_60']['ratio']
     bmax = max(((Q1[f'{m}_device1_{s}']['Bp']['ratio'], m, s) for m in 'FV' for s in SNRS), key=lambda t: abs(t[0] - 1))
+    # centre control (spec section 8)
+    sh = {m: CD[m]['share'] for m in 'FV'}
+    cmax = {m: max(CC[f'{m}_device1_{s}']['C']['ratio'] for s in SNRS) for m in 'FV'}
+    crng = {m: rng([CC[f'{m}_device1_{s}']['C']['ratio'] for s in SNRS]) for m in 'FV'}
+    vtxt = dict(centre='主要是先验', mixing='主要是数据混合', both='两者都有')
+    # how much better the control would have to be, uniformly, for the interval's lower end / the point share to reach 0.5
+    shift = {m: ((math.exp((sh[m]['lo'] - 0.5) * CD[m]['T']['log']) - 1) * 100, (math.exp((sh[m]['share'] - 0.5) * CD[m]['T']['log']) - 1) * 100)
+             for m in 'FV'}
+    # post hoc: Q2 if the joint regressor lost only the mixing part (prior's own joint loss minus X, four device-1 SNRs)
+    prior_part = {m: sum(Q1[f'{m}_device1_{s}']['Bp']['log'] for s in SNRS) / 4 for m in 'FV'}
+    q2x = {m: math.exp(prior_part[m] - CD[m]['X']['log']) for m in 'FV'}
+    v60c = CC['V_device1_60']['C']
+    c4020 = (CC['F_device1_40']['C']['log'], CC['F_device1_20']['C']['log'])
+    # hand-typed context, not in the four reports (sources in the footer and in the 3d results note, section 9)
+    SEED = dict(ep17_50=1.6, ep100_50=0.4, ep17_200=0.5)   # %: B-track d = 4 regressor, seed 43 vs 42, mean per-cube log ratio
+    sigB = {m: [s for s in SNRS if abs(Q1[f'{m}_device1_{s}']['Bp']['log']) > 2 * Q1[f'{m}_device1_{s}']['Bp']['se']] for m in 'FV'}
+    worseB = {m: [s for s in sigB[m] if Q1[f'{m}_device1_{s}']['Bp']['log'] > 0] for m in 'FV'}
 
     # ---- 3c
     series_a = [('DT', '回归器（为该设置训练）', C_REG), ('Bp', 'B⁺（扩散，不重训）', C_DIF), ('L_interp_plain', '插值 + 线性', C_CLS)]
@@ -423,6 +447,27 @@ def build():
                 rows.append([title.split('（')[0], f'{s} dB'] + [ratio_cell(data[k][i]) for k, *_ in series])
         return table(['测试数据', '设置'] + [n for _, n, *_ in series], rows, numcols=tuple(range(2, 2 + len(series))))
 
+    ser_d = [('C', '对照：只用一个数据集，合并先验', C_JOINT, True), ('T', '联合训练', C_REG, False)]
+    panels_d = [(f'{DOM[m]}（50 个测试{" cube" if m == "F" else "块"}）',
+                 dict(C=[CC[f'{m}_device1_{s}']['C'] for s in SNRS], T=[CC[f'{m}_device1_{s}']['T'] for s in SNRS])) for m in 'FV']
+    chart_d = ratio_chart(panels_d, ser_d, 0.9, 1.6, (1.0, 1.2, 1.4, 1.6), '1.00 单独训练', 'below', SNRS, '信噪比（dB），越往右噪声越大',
+                          '对照回归器和联合回归器的误差各除以单独训练的回归器，按信噪比')
+    rows_sh = []
+    for m in 'FV':
+        r = CD[m]
+        rows_sh.append([DOM[m], num(r['T']['ratio']), num(r['C']['ratio']), num(r['X']['ratio']),
+                        f'{num(r["share"]["share"], 2)} <span class="iv">{num(r["share"]["lo"])}–{num(r["share"]["hi"])}</span>',
+                        f'<span class="pill nt">{vtxt[r["verdict"]]}</span>'])
+    tab_sh = table(['测试数据', '总损失：联合 ÷ 单独', '先验部分：对照 ÷ 单独', '混合部分：联合 ÷ 对照', '先验部分所占比例 <span class="iv">95 % 区间</span>', '判定'],
+                   rows_sh, numcols=(1, 2, 3, 4))
+    rows_cc = []
+    for m, dev, s in cells:
+        k = f'{m}_{dev}_{s}'
+        rows_cc.append([DOM[m], setting(dev, s), num(CM[k]['D_specialist']), num(CM[k]['D_control']), num(CM[k]['D_joint']),
+                        ratio_cell(CC[k]['C']), ratio_cell(CC[k]['X'])])
+    tab_cc = table(['测试数据', '设置', '单独训练 D', '对照 D', '联合 D', '先验部分 <span class="iv">±2 SE 区间</span>', '混合部分 <span class="iv">±2 SE 区间</span>'],
+                   rows_cc, numcols=(2, 3, 4, 5, 6))
+
     hit, miss, part = '<span class="pill ok">命中</span>', '<span class="pill no">落空</span>', '<span class="pill wn">部分命中</span>'
     in_rng = lambda k: hit if cs[k]['in_predicted_range'] else miss
     f40 = Q3['F_device1_40']['ratio']
@@ -440,15 +485,21 @@ def build():
         ['花上训练的模型用到 HSI-Drive，30 和 20 dB 的误差至少是专门模型的 1.5 倍，B⁺ 和 D 都是',
          f'{num(min(X["V_device1_30"]["D"]["ratio"], X["V_device1_20"]["D"]["ratio"], X["V_device1_30"]["Bp"]["ratio"], X["V_device1_20"]["Bp"]["ratio"]), 1)}–'
          f'{num(max(X["V_device1_30"]["D"]["ratio"], X["V_device1_20"]["D"]["ratio"], X["V_device1_30"]["Bp"]["ratio"], X["V_device1_20"]["Bp"]["ratio"]), 1)} 倍', hit],
+        ['对照实验：联合回归器的损失主要来自数据混合（先验部分占不到一半），并且在设备 1 的每个信噪比上，对照 ÷ 单独在花上不超过 1.10、在 HSI-Drive 上不超过 1.15',
+         f'先验部分占 {num(sh["F"]["share"], 2)}（花）和 {num(sh["V"]["share"], 2)}（HSI-Drive）；对照 ÷ 单独最高 {num(cmax["F"], 2)}（花 40 dB）和 {num(cmax["V"], 2)}（HSI-Drive 20 dB）',
+         hit if all(CD[m]['prediction_1']['share_below_half'] and CD[m]['prediction_1']['ratio_within_bound'] for m in 'FV') else miss],
+        ['对照实验：两个数据集上，先验部分都在 20 dB 最大',
+         f'HSI-Drive 是。花上 40 dB 和 20 dB 几乎一样（{num(c4020[0])} 对 {num(c4020[1])}，对数尺度，相差远小于标准误），形式上不成立',
+         part],
     ]
     tab_p = table(['实验前写下的预测', '实际', ''], rows_p)
 
     body = f"""
 <header>
-<div class="eyebrow">DIFFU_HSI · PHASE 3c / 3d · 2026-12-18</div>
+<div class="eyebrow">DIFFU_HSI · PHASE 3c / 3d · 2026-12-19</div>
 <h1>降采样和双数据集下，回归与扩散谁更好</h1>
-<p class="lede">两组实验的结果。第一组：带噪声的空间降采样下，为该设置专门训练的回归器和扩散谁更准。第二组：把花数据集和 HSI-Drive 合在一起训练一个模型时，回归器还够不够用。</p>
-<nav class="toc"><a href="#concl">结论</a><a href="#stride">带噪声的降采样</a><a href="#two">花 + HSI-Drive</a><a href="#pred">预测对照</a><a href="#limits">局限</a></nav>
+<p class="lede">两组实验的结果。第一组：带噪声的空间降采样下，为该设置专门训练的回归器和扩散谁更准。第二组：把花数据集和 HSI-Drive 合在一起训练一个模型时，回归器还够不够用，以及一个区分原因的对照实验。</p>
+<nav class="toc"><a href="#concl">结论</a><a href="#stride">带噪声的降采样</a><a href="#two">花 + HSI-Drive</a><a href="#control">对照实验</a><a href="#pred">预测对照</a><a href="#limits">局限</a></nav>
 </header>
 
 <section id="concl">
@@ -456,13 +507,14 @@ def build():
 <ul class="concl">
 <li><b>带噪声的降采样：回归更好，三个设置全部如此。</b>专门训练的回归器比 B⁺ 低 {num(min(diffs), 2)}–{num(max(diffs), 2)} 个百分点，{total} 次逐 cube 比较赢了 {wins} 次。
 <span class="cost"><b>条件</b>回归器每个设置要单独训练约 5.7 小时，而且事先知道降采样倍数和噪声大小。B⁺ 是同一个模型，不重训。</span></li>
-<li><b>一个回归器管两个数据集：比各自单独训练的差。</b>误差在花上高 {p0(dD['F'][0])}–{p0(dD['F'][1])} %，在 HSI-Drive 上高 {p0(dD['V'][0])}–{p0(dD['V'][1])} %，噪声大的时候差得更多。实验前登记的问题是一个回归器能否同时胜任，答案是否。</li>
-<li><b>同时训练的扩散先验基本不受影响。</b>B⁺ 的误差在花上变化 {pct(dB['F'][0])} 到 {pct(dB['F'][1])}，在 HSI-Drive 上 {pct(dB['V'][0])} 到 {pct(dB['V'][1])}，后者都在误差范围以内。</li>
-<li><b>所以数据变宽以后，扩散占优的范围变大。</b>花上从 40 dB 起扩散更好，单独训练时是从 30 dB 起。HSI-Drive 上从 30 dB 起，单独训练时只有 20 dB。60 dB 时回归仍不输：花上打平，HSI-Drive 上回归好 {p0(v60)} %。
+<li><b>一个回归器管两个数据集：比各自单独训练的差。</b>误差在花上高 {p0(dD['F'][0])}–{p0(dD['F'][1])} %，在 HSI-Drive 上高 {p0(dD['V'][0])}–{p0(dD['V'][1])} %（设备 1 的四个信噪比；没训练过的设备 2 上，HSI-Drive 高 {p0(Q1['V_device2_30']['ratio'])} %），噪声大的时候差得更多。实验前登记的问题是一个回归器能否同时胜任，答案是否。</li>
+<li><b>同时训练的扩散先验损失小得多。</b>四个信噪比平均，B⁺ 的误差只高 {p0(math.exp(prior_part['F']))} %（花）和 {p0(math.exp(prior_part['V']))} %（HSI-Drive）。HSI-Drive 上各信噪比 {pct(dB['V'][0])} 到 {pct(dB['V'][1])}，都在误差范围以内；花上 {pct(dB['F'][0])} 到 {pct(dB['F'][1])}，其中 {'、'.join(str(q) for q in worseB['F'])} dB 明显变差，60 dB 时比回归器（{pct(Q1['F_device1_60']['ratio'])}）损失还多。</li>
+<li><b>所以对这个回归器而言，数据变宽以后扩散占优的范围变大。</b>花上从 40 dB 起扩散更好，单独训练时是从 30 dB 起。HSI-Drive 上从 30 dB 起，单独训练时只有 20 dB。60 dB 时回归仍不输：花上打平，HSI-Drive 上回归好 {p0(v60)} %。
 <span class="cost"><b>注意</b>这个变化全部来自回归器变差，扩散并没有变好。</span></li>
-<li><b>回归器为什么变差，还没有分清。</b>这个项目的回归器从一个线性估计出发，线性估计用单个高斯先验。两个数据集合成一个高斯以后，线性估计本身的误差就高了 {p0(min(lin['F'][0], lin['V'][0]))}–{p0(max(lin['F'][1], lin['V'][1]))} %。是这个起点拖累了回归器，还是网络本身兼顾不了两个数据集，要靠一个对照实验来区分，现在还没有做。</li>
+<li><b>回归器变差的原因：合并高斯先验和数据混合各占约一半。</b>只用一个数据集、但换成合并高斯先验的对照回归器，已经比单独训练的差 {p0(CD['F']['C']['ratio'])} %（花）和 {p0(CD['V']['C']['ratio'])} %（HSI-Drive）；联合回归器在此基础上又差 {p0(CD['F']['X']['ratio'])} % 和 {p0(CD['V']['X']['ratio'])} %。两部分都明显大于零。先验部分占总损失的 {num(sh['F']['share'], 2)} 和 {num(sh['V']['share'], 2)}。实验前定的判定看的是这个比例的 95 % 区间下限，它只比 0.5 高 {num(sh['F']['lo'] - 0.5)} 和 {num(sh['V']['lo'] - 0.5)}，所以按规则判为“主要是先验”；但换一个随机种子重新训练，判定就可能变成“两者都有”，所以说不出哪一部分更大。
+<span class="cost"><b>含义</b>回归器的输入和训练目标都依赖一个高斯先验，两个数据集合成一个高斯就吃亏。按实验前登记的后果，在试过起点更好的联合回归器（比如用两个高斯的混合做先验）之前，“数据变宽对扩散有利”只对这个回归器成立，不能当作一般结论。判定读成“两者都有”也一样。</span></li>
 <li><b>遇到没见过的数据集，两类模型都失效。</b>只在花上训练的模型用到 HSI-Drive 上，误差是专门模型的 {num(min(xD[0], xB[0]), 1)}–{num(max(xD[1], xB[1]), 1)} 倍，扩散和回归一样。B⁺ 的 90 % 区间只覆盖 {xcov[0] * 100:.0f}–{xcov[1] * 100:.0f} % 的真值。扩散不用重训这一点，对传感器变化成立，对场景变化不成立。</li>
-<li><b>我的两条主要预测落空。</b>我预测联合回归器的损失不超过 5 %，实际最多 {p0(dD['V'][1])} %。我还预测数据变宽不会改变两者的相对位置，实际 B⁺ 相对回归器的误差比降了 {p0(Q2['F']['ratio'])} % 和 {p0(Q2['V']['ratio'])} %。</li>
+<li><b>我的三条主要预测都落空了。</b>我预测联合回归器的损失不超过 5 %，实际最多 {p0(dD['V'][1])} %。我预测数据变宽不会改变两者的相对位置，实际 B⁺ 相对回归器的误差比降了 {p0(Q2['F']['ratio'])} % 和 {p0(Q2['V']['ratio'])} %。对照实验前我预测损失主要来自数据混合，实际合并先验单独就造成了一半左右。</li>
 </ul>
 <div class="gloss">
 <h3>用到的术语</h3>
@@ -470,7 +522,11 @@ def build():
 <div><b>dB</b>信噪比。60 dB 接近无噪声，20 dB 噪声很强。</div>
 <div><b>回归器 D</b>一次前向直接输出光谱的网络。它的输入是线性估计，输出是对线性估计的修正。</div>
 <div><b>B⁺</b>无条件扩散先验，采样时用已知的测量算子引导，最后一步做高斯后验抽样。取 32 次抽样的平均。</div>
-<div><b>线性 L</b>高斯先验下的线性最小均方估计。它也是回归器的起点。</div>
+<div><b>线性 L</b>高斯先验下的线性最小均方估计。它是回归器的起点：回归器的输入是它，学的是对它的修正。</div>
+<div><b>尺度图</b>同一个高斯先验给出的后验标准差。顺序模式下它在每个信噪比、每个波段是一个常数，与像素无关。回归器的训练目标要除以它，所以它决定训练时各个信噪比的样本占多大分量。</div>
+<div><b>合并高斯先验</b>在两个数据集的训练数据上一起拟合的一个高斯先验，联合回归器用它算起点和尺度图。与扩散先验 B⁺ 无关。</div>
+<div><b>对照回归器</b>只用一个数据集训练、但用合并高斯先验的回归器。</div>
+<div><b>先验部分、混合部分</b>联合回归器的损失拆成两段：只换成合并高斯先验的代价，和再加入另一个数据集的代价。</div>
 <div><b>DT</b>为某一个降采样设置专门训练的回归器。</div>
 <div><b>单独训练、联合训练</b>只在一个数据集上训练的模型，和在两个数据集上一起训练的模型。</div>
 <div><b>± SE</b>配对差的标准误，按源图像（花）或录制段（HSI-Drive）聚类。差别超过 2 SE 才算数。</div>
@@ -533,23 +589,43 @@ def build():
 {tab_x}
 <p>错的先验和错的回归器坏得一样厉害，而且 B⁺ 给出的不确定性也不可信了：标称 90 % 的区间覆盖不到一半。在 60 dB，连线性估计都比两个网络好。</p>
 
-<h3>回归器为什么变差，还没有分清</h3>
-<p>回归器不直接看传感器读数。它的输入是线性估计，目标是对线性估计的修正，而线性估计用的是单个高斯先验。两个数据集混在一起不是一个高斯能描述的：联合模型的线性估计比单独模型的差 {p0(lin['F'][0])}–{p0(lin['F'][1])} %（花）和 {p0(lin['V'][0])}–{p0(lin['V'][1])} %（HSI-Drive），回归器只补回了其中一部分。扩散先验不用这个起点。</p>
-<p>所以有两种解释，现在的数据分不开：</p>
+<h3 id="control">回归器为什么变差：对照实验</h3>
+<p>回归器不直接看传感器读数。它的输入是线性估计，目标是对线性估计的修正，而线性估计用的是单个高斯先验。两个数据集混在一起不是一个高斯能描述的：联合模型的线性估计比单独模型的差 {p0(lin['F'][0])}–{p0(lin['F'][1])} %（花）和 {p0(lin['V'][0])}–{p0(lin['V'][1])} %（HSI-Drive）。扩散先验不用这个起点。</p>
+<p>为了分清是先验的问题还是数据混合的问题，又训练了两个对照回归器：各只用一个数据集，但换成合并高斯先验，其余和 HSI-Drive 单独模型、联合模型完全一样。设计、判定规则和预测在训练前提交。换先验同时换掉了两样东西：线性起点和尺度图。联合回归器的损失于是拆成两段：</p>
 <ul class="plain">
-<li><b>起点的问题。</b>损失来自合并的线性估计。换一个起点，比如两个高斯的混合，或者不用线性起点，可能就没有这个损失。</li>
-<li><b>网络的问题。</b>同样大小的网络，作为回归器兼顾两个数据集，不如作为去噪器兼顾得好。</li>
+<li><b>先验部分</b>：对照回归器比单独训练的差多少。数据没变，只换了高斯先验。</li>
+<li><b>混合部分</b>：联合回归器比对照回归器再差多少。高斯先验相同，只多了另一个数据集。</li>
 </ul>
-<div class="thm warn"><span class="lbl">能区分两者的对照实验（还没有做）</span>
-<p>训练只用一个数据集、但以合并先验为起点的回归器。如果它和联合回归器一样差，原因就是起点；如果它和单独训练的一样好，原因就是数据混合。两个数据集各一个，约 6 小时。</p></div>
-<p>训练本身没有发现问题：没有跳过的步，新旧模型的训练参数只差数据和先验文件，三个回归器的选定轮次都在后段（85、98、99），测试数据和训练数据没有重叠。</p>
+<figure>
+<p class="charthead">回归器的误差 ÷ 单独训练的回归器的误差</p>
+{legend([(n, col, 'dash' if dsh else 'ln') for _, n, col, dsh in ser_d])}
+<div class="scroll">{chart_d}</div>
+<figcaption>虚线离 1.00 的距离是先验部分，实线和虚线之间的距离是混合部分。竖线是 ±2 SE。</figcaption>
+<details class="data"><summary>图中的数值</summary>{data_table(panels_d, ser_d)}</details>
+</figure>
+{tab_sh}
+<p>四个信噪比合起来，先验部分占总损失的 {num(sh['F']['share'], 2)}（花）和 {num(sh['V']['share'], 2)}（HSI-Drive），混合部分占其余。两部分各自都是其标准误的 7–11 倍。实验前定的规则是：先验部分比例的 95 % 区间（按源图像或录制段整组重抽样的 bootstrap）整体高于一半，判为“主要是先验”；整体低于一半，判为“主要是数据混合”；否则判为“两者都有”。按这个规则，两边都判为“主要是先验”。</p>
+<div class="thm warn"><span class="lbl">这个判定只是勉强过线，不能说哪一部分更大</span>
+<p>区间下限只比一半高 {num(sh['F']['lo'] - 0.5)}（花）和 {num(sh['V']['lo'] - 0.5)}（HSI-Drive）。对照回归器的误差只要整体按比例低 {num(shift['F'][0], 2)} % 和 {num(shift['V'][0], 2)} %（比如 2.000 % 变成 1.999 %），判定就会变成“两者都有”；按比例低 {num(shift['F'][1], 1)} % 和 {num(shift['V'][1], 1)} %，比例本身就会低于一半。区间只反映测试数据的抽样，不反映重新训练的波动，而本项目的传感器回归器从没做过种子重复。唯一有逐网络测试记录的换种子重复，是另一个任务的回归器（近无噪声的 ×4 空间降采样，种子 42 和 43）：在同样这 50 个花测试 cube 上，选定的那一轮差 {SEED['ep17_50']} %，第 100 轮差 {SEED['ep100_50']} %（全部 200 个 cube 上 {SEED['ep17_200']} %）。这些都远大于第一个门槛；只有 {SEED['ep17_50']} % 超过第二个。这只说明波动的量级。</p>
+<p>以下是事后分析，不是实验前定的。换几种同样合理的汇总方式，判定会变成“两者都有”：用平均误差之比代替逐 cube 对数比（花 0.58，区间 0.48–0.67；HSI-Drive 0.48，区间 0.39–0.54），或在 HSI-Drive 上不按录制段聚类做 bootstrap（0.47–0.60），或去掉四个信噪比中的任意一个（多数情况）。也有不改变判定的，比如对 HSI-Drive 12 个录制段做小样本修正，下限正好落在 0.5 附近。</p></div>
+<p>分信噪比看（实验前定的是只报告、不判定）：</p>
+<ul class="plain">
+<li><b>HSI-Drive 的 60 dB 是例外。</b>对照回归器反而比单独训练的好 {p0(v60c['ratio'])} %（{signed(v60c['log'], 3)} ± {num(v60c['se'])}，对数尺度），12 个录制段里 11 个都是这样，所以不是测试数据抽样的偶然。可它的线性起点明显更差（{num(CM['V_device1_60']['L_pooled'], 2)} % 对 {num(CM['V_device1_60']['L_specialist'], 2)} %），所以不是起点的功劳。一个可能的原因是尺度图：合并先验把 HSI-Drive 训练时 60 dB 样本的分量相对 20 dB 提高了约一半，这和“高信噪比变好、低信噪比变差”的走势一致。这个解释没有验证过，也不能排除换随机种子重新训练带来的波动（每个网络只训练了一次）。</li>
+<li><b>花上先验部分忽高忽低</b>（40 dB {pct(CC['F_device1_40']['C']['ratio'])}，30 dB {pct(CC['F_device1_30']['C']['ratio'])}）。事后以花的 B⁺ 为参照看，花的单独训练模型本身在各信噪比上就不平滑，对照模型和联合模型都很平滑，所以这多半是单独训练那一次的特点；但只有一个种子，原因分不清。</li>
+<li><b>设备 2 上损失几乎全是先验部分</b>（花 {pct(CC['F_device2_30']['C']['ratio'])} 对 {pct(CC['F_device2_30']['X']['ratio'])}，HSI-Drive {pct(CC['V_device2_30']['C']['ratio'])} 对 {pct(CC['V_device2_30']['X']['ratio'])}）。</li>
+</ul>
+<details class="data"><summary>每个设置的误差（RMSE，%）和两段损失</summary>{tab_cc}</details>
+<div class="thm"><span class="lbl">这对“数据变宽对扩散有利”意味着什么</span>
+<p>联合回归器的损失大约一半来自这个回归器的设计：它的输入和训练目标都依赖一个高斯先验，两个数据集合成一个高斯就吃亏。按实验前登记的后果，在试过起点更好的联合回归器（比如用两个高斯的混合做先验，或者不用线性起点）之前，“数据变宽对扩散有利”只对这个回归器成立，不能当作一般结论；判定读成“两者都有”也一样。另一半是数据混合本身的代价，它不为零：事后比较，混合部分（花 {p0(CD['F']['X']['ratio'])} %、HSI-Drive {p0(CD['V']['X']['ratio'])} %）比扩散先验的联合损失（{p0(math.exp(prior_part['F']))} %、{p0(math.exp(prior_part['V']))} %）大。</p>
+<p>事后的粗略算术，不是实验结果：如果联合回归器只损失混合部分，B⁺ ÷ D 仍会下降，但只降约 {p0(q2x['F'])} %（花）和 {p0(q2x['V'])} %（HSI-Drive），不是 {p0(Q2['F']['ratio'])} % 和 {p0(Q2['V']['ratio'])} %。这个算法假设联合模型能用上各数据集自己的先验，而没有数据集标签它做不到；混合部分是在合并高斯先验下量的，换了先验不一定一样大；它还继承了涉及的四个网络各只训练一次的随机性。</p></div>
+<p>训练本身没有发现问题：没有跳过的步，新旧模型的训练参数只差数据和先验文件，三个回归器的选定轮次都在后段（85、98、99；对照的两个是 {cc['checkpoints']['F']['epoch']} 和 {cc['checkpoints']['V']['epoch']}），测试数据和训练数据没有重叠。对照实验的全部数字由独立的代码重算过，结果一致。花的单独训练模型是在另一台机器上训练和评测的：它的 50 个测试 cube 的线性估计在本机重算，与旧记录一致；五个回归器（含它；联合回归器在两个数据集上各算一次）各在 60 和 20 dB、3 个 cube 上用本机 CPU 重跑，共 36 个值，也与记录一致（最大差 5.6e-4）。</p>
 </section>
 
 <section id="pred">
 <h2>预测对照</h2>
 <p class="lead">每组实验开始前都把预测写进了设计文档并提交。下面是逐条对照。</p>
 {tab_p}
-<p>联合回归器的预测背后有一个论证：对 RMSE 来说，混合分布下的条件均值仍然是最优估计，所以回归器不应该因为见到两个数据集而吃亏。这个论证说的是最优解，训练出来的联合回归器离它的专门模型有 {p0(min(dD['F'][0], dD['V'][0]))}–{p0(max(dD['F'][1], dD['V'][1]))} % 的距离。</p>
+<p>联合回归器的预测背后有一个论证：对 RMSE 来说，混合分布下的条件均值仍然是最优估计，所以回归器不应该因为见到两个数据集而吃亏。这个论证说的是最优解，训练出来的联合回归器离它的专门模型有 {p0(min(dD['F'][0], dD['V'][0]))}–{p0(max(dD['F'][1], dD['V'][1]))} % 的距离。对照实验表明，这段距离约有一半在只见一个数据集时就已出现（来自合并高斯先验）；真正“见到两个数据集”的代价，即混合部分，是 {p0(CD['F']['X']['ratio'])} %（花）和 {p0(CD['V']['X']['ratio'])} %（HSI-Drive），仍然不为零。</p>
 </section>
 
 <section id="limits">
@@ -563,18 +639,21 @@ def build():
 <li>只用了 HSI-Drive v1.1（276 张），没有用 v2。</li>
 <li>降采样的回归器不给不确定性，所以 B⁺ 在不确定性上的结果没有被比较。随机缺失像素的两个设置有同样的问题，这次没有做。</li>
 <li>降采样里，选轮次用的验证集和测试 cube 有共同的源图像。第 100 轮的对照结论相同。</li>
+<li>对照实验：先验部分和混合部分只沿一条路径拆分，混合部分是在合并高斯先验下量的，换别的先验时不一定一样大，两者的交互全算进先验部分。它也分不开线性起点和尺度图。</li>
+<li>花的单独训练模型是在另一台机器、较早的代码上训练的（选第 85 轮，对照选第 96 轮），和对照不是严格配对，相当于花一侧多了一份随机性。它的训练数据内容没有核对过，只核对了文件名。</li>
+<li>花测试 cube 的 45 张源图像都在选轮次用的验证集里（三个花回归器相同，不影响拆分）；HSI-Drive 12 个测试录制段里有 3 个与训练录制段属于同一场景代码，但不是同一段录制。</li>
 </ul>
 </section>
 
 <footer>
-<p>数字全部由 <code>docs/analysis/phase3cd_page/build_page.py</code> 从三份报告生成：<code>report__p3c_downsample_DT.json</code>、<code>report__p3c_downsample_DT_ep100.json</code>、<code>report__p3d_two_domains.json</code>（在 <code>results/residual_warmstart/sensor/</code> 下，各只写一次）。</p>
+<p>除下列几处外，数字由 <code>docs/analysis/phase3cd_page/build_page.py</code> 从四份报告生成：<code>report__p3c_downsample_DT.json</code>、<code>report__p3c_downsample_DT_ep100.json</code>、<code>report__p3d_two_domains.json</code>、<code>report__p3d_centre_control.json</code>（在 <code>results/residual_warmstart/sensor/</code> 下，各只写一次）。手写的是：换种子重复的 1.6 % / 0.4 % / 0.5 %（<code>results/residual_warmstart/eval/regress/d4/</code> 下的记录）；选定轮次和训练时长（训练日志）；HSI-Drive 60 dB 的 11/12 个录制段、尺度图权重“约一半”、事后汇总方式的区间、36 个重跑值和线性估计的重算（2026-12-19 的独立核对，见 Phase 3d 结果说明 §9）。</p>
 <p>实验前的设计：<code>docs/superpowers/specs/2026-12-17-noisy-downsampling-trained-regressor-design.md</code>、<code>2026-12-17-two-dataset-design.md</code>。结果说明和核对记录：<code>docs/superpowers/plans/</code> 下同名的 <code>-RESULTS.md</code>。</p>
 </footer>
 """
     head = ('<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n'
             '<title>Phase 3c / 3d 结果</title>\n'
             '<meta name="claude:search" content="高光谱重建项目 Phase 3c 和 3d 的结果报告。比较专门训练的回归器和测量引导的扩散先验在带噪声空间降采样下的误差，'
-            '以及在花数据集和 HSI-Drive 两个数据集上联合训练时各自损失多少。单栏长文，含三张图和若干数据表，另有实验前预测与实际结果的对照。">\n'
+            '以及在花数据集和 HSI-Drive 两个数据集上联合训练时各自损失多少，并用对照实验把回归器的损失拆成合并先验造成的部分和数据混合造成的部分。单栏长文，含四张图和若干数据表，另有实验前预测与实际结果的对照。">\n'
             '<link rel="preconnect" href="https://fonts.googleapis.com">\n<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n'
             '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap">\n'
             '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap">\n'
