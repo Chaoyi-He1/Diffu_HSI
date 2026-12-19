@@ -27,7 +27,8 @@ def args_check_job(run_name, ref, allow):
     outside the runs folder, so a failed check ends the queue (run_queue stops when what is left waits for a failed job)."""
     out = os.path.join(RESULTS_ROOT, 'args_checks', run_name + '.json')
     return dict(name=f'args_{run_name}', needs=[os.path.join(Q.run(run_name), 'DONE')], out=out, gpu=False,
-                cmd=lambda g: ['scripts/sensor/check_run_args.py', '--run', Q.run(run_name), '--ref', Q.run(ref), '--allow', *allow, '--out', out])
+                cmd=lambda g: ['scripts/sensor/check_run_args.py', '--run', Q.run(run_name), '--ref', Q.run(ref), '--allow', *allow,
+                               '--require_done', '--out', out])
 
 
 def jobs(run_name=RUN):

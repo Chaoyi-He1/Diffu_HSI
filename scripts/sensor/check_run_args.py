@@ -1,9 +1,10 @@
 """Check that a training run's arguments equal a reference run's except for the keys a spec allows to differ (Phase 3e and the seed
 repeat, specs 2026-12-19). Path-valued arguments are compared by their last component (the reference may have been trained on another
-machine); an argument the older trainer did not have counts as empty. Writes a small JSON next to the run on success and exits with
-an error naming every other difference otherwise.
+machine); an argument the older trainer did not have counts as empty. With --require_done the run must also have finished its whole
+schedule: DONE holds num_epochs and there is no STOPPED (a wall-clock stop). Writes a small JSON on success and exits with an error
+naming every other difference otherwise.
 
-    python scripts/sensor/check_run_args.py --run <run dir> --ref <run dir> --allow prior sensor_config save_dir device --out <json>
+    python scripts/sensor/check_run_args.py --run <run dir> --ref <run dir> --allow prior sensor_config save_dir device --require_done --out <json>
 """
 import argparse
 import json
@@ -39,9 +40,16 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--run', required=True); ap.add_argument('--ref', required=True)
     ap.add_argument('--allow', nargs='*', default=[]); ap.add_argument('--out', required=True)
+    ap.add_argument('--require_done', action='store_true')
     a = ap.parse_args(argv)
     load = lambda d: json.load(open(os.path.join(d, 'args.json')))
     run, ref = load(a.run), load(a.ref)
+    if a.require_done:
+        done = os.path.join(a.run, 'DONE')
+        last = open(done).read().strip() if os.path.isfile(done) else None
+        if last != str(run['num_epochs']) or os.path.exists(os.path.join(a.run, 'STOPPED')):
+            sys.exit(f"{a.run} has not finished its schedule (DONE {last!r}, num_epochs {run['num_epochs']}, "
+                     f"STOPPED {os.path.exists(os.path.join(a.run, 'STOPPED'))})")
     diff = differences(run, ref, a.allow)
     if diff:
         sys.exit(f'{a.run} differs from {a.ref} outside {a.allow}: {json.dumps(diff)}')

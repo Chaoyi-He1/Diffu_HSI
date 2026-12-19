@@ -333,7 +333,7 @@ def test_queue_evaluates_the_mixture_regressor(monkeypatch):
     assert chk['gpu'] is False and chk['needs'][0].endswith('regress_fam_l1_flowerdrive_mixprior_b64/DONE') and '/runs/' not in chk['out']
     c = chk['cmd'](None)
     assert c[0] == 'scripts/sensor/check_run_args.py' and c[c.index('--ref') + 1].endswith('runs/regress_fam_l1_flowerdrive_b64')
-    assert c[c.index('--allow') + 1:c.index('--out')] == ['prior', 'sensor_config', 'save_dir', 'device']
+    assert c[c.index('--allow') + 1:c.index('--require_done')] == ['prior', 'sensor_config', 'save_dir', 'device']
     assert all(chk['out'] in j['needs'] for j in J[1:-2] + [J[-1]])
     by = {j['name']: j for j in J}
     f, v = by['p3e_X_on_F_device1_20_main']['cmd'](0), by['p3e_X_on_V_device2_30_main']['cmd'](0)
@@ -363,3 +363,13 @@ def test_run_arguments_check(tmp_path):
     with pytest.raises(SystemExit, match='differs'):
         CA.main(['--run', str(tmp_path / 'run'), '--ref', str(tmp_path / 'ref'), '--allow', 'save_dir', '--out', str(tmp_path / 'no.json')])
     assert not (tmp_path / 'no.json').exists()
+    (tmp_path / 'run' / 'args.json').write_text(json.dumps(dict(run, num_epochs=100)))
+    (tmp_path / 'ref' / 'args.json').write_text(json.dumps(dict(ref, num_epochs=100)))
+    args = ['--run', str(tmp_path / 'run'), '--ref', str(tmp_path / 'ref'), '--allow', 'seed', 'save_dir', 'device', '--require_done']
+    with pytest.raises(SystemExit, match='not finished'):
+        CA.main(args + ['--out', str(tmp_path / 'a.json')])                    # no DONE
+    (tmp_path / 'run' / 'DONE').write_text('100')
+    CA.main(args + ['--out', str(tmp_path / 'b.json')])
+    (tmp_path / 'run' / 'STOPPED').write_text('{}')                            # a wall-clock stop also writes DONE
+    with pytest.raises(SystemExit, match='not finished'):
+        CA.main(args + ['--out', str(tmp_path / 'c.json')])
