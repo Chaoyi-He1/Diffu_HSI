@@ -190,3 +190,11 @@ The report grades each prediction.
      - the report keeps the intervals of the df = k − 1 check, not only its verdicts;
      - the "seeds needed" search starts at the number of seeds in use (6 with the extension);
      - a NaN in L, D or B⁺ now fails the integrity check (it used to pass the L comparison silently).
+2. **(2026-12-19, 18:54 UTC: the extension is taken, k = 6.)** The user asked for seeds 46 and 47 ("做吧", in reply to the question
+   whether to add them). At that time the seed-44 / seed-45 runs were still training and no p3f record existed. So k = 6 applies
+   everywhere, and the report waits for all sixteen runs.
+   - **GPU plan.** The extension's eight runs take the GPUs as the first eight free them, each on a fixed GPU:
+     - GPUs 2–5: D_M s46, D_M s47, D_X s46, D_X s47, each after the seed-44 / seed-45 run of the same network on that GPU;
+     - GPUs 6 and 7: D_F s46 then D_F|P s46, and D_F s47 then D_F|P s47, after D_F|P s44 / s45.
+   - **Cost and timing.** About 67 more GPU-hours. The last runs end about 23 hours after the first launch.
+   - **Queue.** The evaluation queue (`--new_seeds 44 45 46 47`) starts only after all sixteen runs have DONE.
