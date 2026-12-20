@@ -320,3 +320,16 @@ Run on 2026-12-19 as three independent read-only checks (CPU, separate code), ea
 - **Records:** `sensor/eval/p3s_{F,V,M,PF,PV,X,Fr}_on_{F,V}_{setting}_main.json` (45 files, methods L and D), evaluated
   from the same export. Argument checks are in `args_checks/` (not in git).
 - **Training curves:** wandb project `Diffu_HSI`, group `phase3s_seed_repeat` (mirrored from the logs after training).
+
+
+## Addendum of 2026-12-20: six seeds on the flowers
+
+`2026-12-19-flower-seeds-RESULTS.md` trained four more seeds (44–47) of the four flower regressors. Spec b295074, k = 6 by
+ruling 2.
+
+**Flower statements of this note that it qualifies:**
+- **Q1's 40 dB cell.** §1 item 5, §6 and "Outside the yardstick, and so robust" put it beyond seed variation. At six seeds it is "undecided": 1.092 [0.954, 1.250].
+- **The flower Q2 and QX2.** Both "point the same way at both seeds", but at six seeds their point values are about 0: +0.013 and +0.007.
+- **D_F's seed SD.** It is 0.106 over six runs, against the 0.059 from one pair. Two of the four new D_F runs train much worse, with no systematic cause found.
+
+**What stands:** this note's HSI-Drive statements, and the yardstick itself.

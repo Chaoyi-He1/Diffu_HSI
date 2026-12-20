@@ -343,3 +343,18 @@ Both were pre-registered.
   - On HSI-Drive the better centre recovers part of D_M's loss: 62 % at seed 42 (pre-registered), about half on two
     seeds (post hoc).
   - On the flowers it recovers none.
+
+
+## Addendum of 2026-12-20: six seeds on the flowers
+
+`2026-12-19-flower-seeds-RESULTS.md` trained four more seeds (44–47) of every regressor scored on the flowers. Spec
+b295074, k = 6 by ruling 2.
+
+- **Item 1, flower part.** The flower part of item 1 ("4–25 % higher on the flowers") does not stand. SNR-averaged, D_M / D_F is 1.010 [0.896, 1.139].
+  - Every flower cell of Q1 is "undecided", including 40 dB.
+  - At 60 dB, D_M is about 5 % worse in all six seeds: 1.049 [1.017, 1.081]. That is within the 5 % tolerance.
+- **Item 3, flower part.** The flower part of item 3 (Q2, B⁺ / D falls by 11 %) reads "no detectable change": +0.013 [−0.107, +0.133].
+- **This note's earlier addendum.** Its flower statements are superseded: "holds at 40 dB" and "points the same way at both seeds".
+- **What still stands.** Q1's two-dataset answer "no", carried by HSI-Drive, and every HSI-Drive statement.
+- **Item 4.** B⁺_M is still better than D_M from 40 dB down on the flowers, at six D_M seeds.
+- **Why.** The seed-42 D_F run used throughout this note is the best of seven runs of its recipe.

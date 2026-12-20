@@ -285,3 +285,22 @@ Run on 2026-12-19 as four independent read-only checks (CPU, separate code), eac
 - **Prior and config:** prior `linear_prior_mix_flower_drive.npz` (not in git; built by
   `scripts/sensor/make_mixture_prior.py`); config `sensor/config_flower_drive_mix.json`.
 - **Training curves:** wandb project `Diffu_HSI`, group `phase3e_mixture_prior`.
+
+
+## Addendum of 2026-12-20: six seeds on the flowers
+
+`2026-12-19-flower-seeds-RESULTS.md` trained four more seeds (44–47) of every regressor scored on the flowers. Spec
+b295074, k = 6 by ruling 2.
+
+On the flowers:
+- **D_X / D_F.** SNR-averaged, it is 1.016 [0.904, 1.141]. This is not established, and QX1's flower cells are all "undecided".
+  - With seeds 42–45 only (post hoc), it would be established: 1.088 [1.021, 1.158]. The verdict depends on two slow D_F runs (seeds 46, 47).
+- **QX2.** It reads "no detectable change": +0.007 [−0.109, +0.124].
+- **The flower parts of §1 items 1–3 are superseded:**
+  - "6–36 % worse than the flower specialist";
+  - "diffusion gains on both datasets";
+  - "D_X / D_F 1.129 is on the border".
+
+On HSI-Drive:
+- **D_X's gain over D_M holds at six seeds:** 0.862 [0.825, 0.902], with every seed favouring D_X.
+- **On the flowers, D_X / D_M** is 1.006 [0.955, 1.060].

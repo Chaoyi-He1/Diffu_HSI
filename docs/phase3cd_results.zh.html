@@ -45,6 +45,7 @@ header{padding-block:48px 8px}
 .eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.08em;color:var(--muted)}
 h1{font-size:clamp(28px,5vw,40px);font-weight:700;line-height:1.2;letter-spacing:-.01em;margin:.3em 0 .4em;text-wrap:balance}
 .lede{font-size:17px;color:var(--ink-2);max-width:42em;margin:0}
+.upd{border:1.5px solid var(--accent);border-radius:8px;padding:10px 14px;margin:8px 0 16px;background:var(--panel)}
 nav.toc{display:flex;flex-wrap:wrap;gap:8px;margin:22px 0 4px}
 nav.toc a{font-size:13px;color:var(--ink-2);text-decoration:none;border:1px solid var(--rule-strong);border-radius:999px;padding:3px 12px;background:var(--panel)}
 nav.toc a:hover{border-color:var(--accent);color:var(--accent)}
@@ -139,6 +140,7 @@ footer p{max-width:none}
 
 <section id="concl">
 <h2>结论</h2>
+<p class="upd"><b>12-20 更新：花上的判定已被推翻。</b>后来每个花上用到的回归器各训练了 6 个种子（<code>docs/superpowers/plans/2026-12-19-flower-seeds-RESULTS.md</code>）。花上，联合回归器不再能确定比单独训练的差（1.01 倍，区间 0.90–1.14），“数据变宽对扩散有利”变成“检测不到变化”。下面关于花的这两类说法只代表种子 42（花的单独回归器那一次是同配方 7 次训练里最好的）。HSI-Drive 的说法不受影响。给外行看的结论页：<a href="https://claude.ai/artifact/Unj9dXC6JuJGDtfZAYZFN4">扩散与回归：结论报告</a>。</p>
 <ul class="concl">
 <li><b>带噪声的降采样：回归更好，三个设置全部如此。</b>专门训练的回归器比 B⁺ 低 1.20–1.40 个百分点，150 次逐 cube 比较赢了 149 次。
 <span class="cost"><b>条件</b>回归器每个设置要单独训练约 5.7 小时，而且事先知道降采样倍数和噪声大小。B⁺ 是同一个模型，不重训。</span></li>

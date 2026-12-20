@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>扩散与回归：结论报告</title>
+<meta name="claude:search" content="一页中文结论报告：在仿真的高光谱传感器上比较扩散模型和回归网络，说明各自在什么噪声、传感器和数据集条件下误差更低，以及结论有多可靠。页面先给结论，再用一张按噪声和数据集划分的胜负表格、一张同一配方多次训练的误差散点图和实验前预测对照说明。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#e9eaec,#141517);--panel:light-dark(#f6f6f7,#1d1f22);--ink:light-dark(#111214,#ececee);--ink2:light-dark(#4a4d53,#a9adb4);
+--rule:light-dark(#c9cbd0,#33363b);--dif:light-dark(#d9480f,#e8590c);--reg:light-dark(#2f6fb0,#4f86c6);--tie:light-dark(#b9bcc2,#4a4e55);--acc:#ff4f00}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.7 Geist,"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:28px 20px 64px}
+.scroll{overflow-x:auto}code{overflow-wrap:anywhere;font-size:.9em}html{scroll-padding-top:72px}
+h1{font-weight:600;font-size:clamp(30px,4.6vw,48px);line-height:1.12;margin:6px 0 14px;letter-spacing:-.01em;max-width:24em}
+h2{font-weight:600;font-size:clamp(22px,2.6vw,28px);line-height:1.25;margin:56px 0 12px}
+h3{font-weight:600;font-size:18px;margin:26px 0 6px}
+p,li{max-width:70ch}
+.meta{color:var(--ink2);font-size:14px}
+.draft{display:inline-block;border:1.5px solid var(--acc);color:var(--ink);background:var(--panel);border-radius:6px;padding:6px 12px;font-size:14px;margin:4px 0 18px}
+.lead{font-size:clamp(17px,1.8vw,19px);max-width:62ch}
+nav{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 0}
+nav a{font-size:14px;color:var(--ink2);text-decoration:none;border:1px solid var(--rule);border-radius:999px;padding:4px 12px;background:var(--panel)}
+nav a:hover,nav a:focus-visible{border-color:var(--acc);color:var(--ink)}
+.board{background:var(--panel);border-radius:10px;padding:18px 18px 14px;margin:22px 0 8px}
+.board h2{margin:0 0 4px;font-size:20px}
+.key{display:flex;flex-wrap:wrap;gap:14px 22px;font-size:14px;color:var(--ink2);margin:6px 0 14px}
+.key span{display:inline-flex;align-items:center;gap:7px}
+.sw{width:14px;height:14px;border-radius:3px;display:inline-block}
+table.grid{border-collapse:separate;border-spacing:4px;width:100%;min-width:760px}
+.grid th{font-weight:500;font-size:13.5px;color:var(--ink2);text-align:left;padding:2px 6px;vertical-align:bottom}
+.grid th.ds{color:var(--ink);font-size:15px;font-weight:600;padding-top:12px}
+.grid td{border-radius:6px;padding:8px 10px;vertical-align:top;line-height:1.3}
+.grid td.row{font-size:14px;color:var(--ink);padding-left:2px;width:15em}
+.grid td.row small{display:block;color:var(--ink2);font-size:13px}
+.c b{display:block;font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+.c i{display:block;font-style:normal;font-size:13.5px}
+.c small{display:block;font-size:13px;color:var(--ink2);font-variant-numeric:tabular-nums}
+.c.d{background:color-mix(in srgb,var(--dif) 20%,var(--panel));box-shadow:inset 4px 0 0 var(--dif)}
+.c.r{background:color-mix(in srgb,var(--reg) 22%,var(--panel));box-shadow:inset 4px 0 0 var(--reg)}
+.c.t{background:var(--bg);box-shadow:inset 0 0 0 1px var(--rule)}
+.note{font-size:14px;color:var(--ink2);max-width:80ch}
+.tiers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px;margin-top:10px}
+.tier{background:var(--panel);border-radius:10px;padding:14px 16px}
+.tier h3{margin:0 0 6px}
+.tier ul{margin:0;padding-left:1.1em}.tier li{margin:6px 0;font-size:15.5px}
+.tier.a{border-top:3px solid var(--ink)}.tier.b{border-top:3px solid var(--tie)}.tier.c2{border-top:3px dashed var(--tie)}
+.strip{background:var(--panel);border-radius:10px;padding:16px 18px 10px;margin:14px 0}
+.srow{display:grid;grid-template-columns:11em minmax(0,1fr);gap:12px;align-items:center;padding:7px 0;border-bottom:1px solid var(--rule)}
+.srow:last-of-type{border-bottom:0}
+.slab{font-size:14px;line-height:1.3}.slab small{display:block;color:var(--ink2);font-size:13px}
+.track{position:relative;height:30px}
+.track::before{content:"";position:absolute;left:0;right:0;top:50%;border-top:1px dashed var(--rule)}
+.dot{position:absolute;top:50%;width:13px;height:13px;margin:-6.5px 0 0 -6.5px;border-radius:50%;background:var(--reg);border:2px solid var(--panel);cursor:default;outline:none}
+.dot.o{background:var(--panel);border:2px solid var(--reg)}
+.dot.dd{background:var(--dif);border-radius:2px;transform:rotate(45deg)}
+.dot.bad{background:var(--reg);box-shadow:0 0 0 2px var(--acc)}
+.dot:hover::after,.dot:focus::after{content:attr(data-t);position:absolute;bottom:18px;left:50%;transform:translateX(-50%) rotate(0);white-space:nowrap;background:var(--ink);color:var(--bg);font-size:13px;padding:3px 8px;border-radius:4px;z-index:2}
+.dot.dd:hover::after,.dot.dd:focus::after{transform:translateX(-50%) rotate(-45deg);transform-origin:center}
+.axis{display:grid;grid-template-columns:11em minmax(0,1fr);gap:12px;font-size:13px;color:var(--ink2)}
+.ticks{position:relative;height:20px}.ticks span{position:absolute;transform:translateX(-50%)}
+.dot:focus-visible{box-shadow:0 0 0 3px var(--acc)}
+table.t{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0}
+.t th,.t td{border-bottom:1px solid var(--rule);padding:8px 10px;text-align:left;vertical-align:top}
+.t th{font-weight:500;color:var(--ink2);font-size:14px}
+.t td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
+.ok{font-weight:600}.no{color:var(--ink2)}
+dl{display:grid;grid-template-columns:minmax(7em,max-content) minmax(0,1fr);gap:8px 18px;max-width:80ch}
+dt{font-weight:600}dd{margin:0}
+footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--rule);font-size:14px;color:var(--ink2)}
+footer p{max-width:none}
+a{color:inherit;text-decoration-color:var(--acc);text-underline-offset:3px}
+@media(max-width:600px){main{padding:18px 14px 48px}.srow,.axis{grid-template-columns:7.5em minmax(0,1fr)}table.t{font-size:13.5px}
+.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--ink2)}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<main>
+<p class="meta">高光谱重建项目 · 结论报告 · 2026 年 12 月 20 日</p>
+<h1>噪声越大，扩散模型越占优；噪声小时，回归网络持平或更准</h1>
+<p class="draft">已核对：12 月 20 日完成四项独立核对（重算全部数字；记录完整性和来源；种子 46、47 的训练；结论的解读），并按核对意见改了几处说法。</p>
+<p class="lead">我们用一个很差的仿真传感器（每个像素只有 30 个读数）去还原每个像素的 31 个波段光谱，比较两类方法。<strong>扩散模型</strong>先学“光谱通常长什么样”，还原时再结合这台传感器的读数去推断；同一个模型不用重训，就能用于不同的噪声和传感器。<strong>回归网络</strong>（下文简称回归器）一步直接从读数算出光谱，它只认识训练时用的那台传感器。</p>
+<p class="lead">结论是：扩散模型有优势，但要看条件。<strong>花卉照片上</strong>，噪声越大扩散越准，换一台没训练过的传感器也明显更准；噪声很小时两者接近。<strong>行车场景上</strong>，回归器更难超越：专门训练的回归器在噪声小时明显更准，噪声强或换传感器时两者分不出；只有让一个回归器同时管两类场景时，扩散在强噪声和新传感器下才更准。“一个模型管两类场景会让天平移向扩散”在行车场景上成立，在花卉上这次没有看到。</p>
+<nav aria-label="页内目录"><a href="#board">谁更准</a><a href="#sure">有多确定</a><a href="#new">这次新实验</a><a href="#pred">预测对照</a><a href="#terms">术语</a><a href="#detail">统计细节</a></nav>
+
+<section class="board" id="board" aria-labelledby="board-h">
+<h2 id="board-h">谁的误差更低</h2>
+<p class="note" style="margin:0">格子里的数是<strong>扩散的误差 ÷ 回归器的误差</strong>，小于 1 表示扩散更准。dB 是信噪比：60 dB 几乎没有噪声，20 dB 噪声很强。“新传感器”是另一台传感器，两类模型都没在它上面训练过。</p>
+<div class="key"><span><i class="sw" style="background:var(--dif)"></i>扩散更准</span><span><i class="sw" style="background:var(--reg)"></i>回归器更准</span><span><i class="sw" style="background:var(--bg);box-shadow:inset 0 0 0 1px var(--rule)"></i>分不出</span></div>
+<div class="scroll"><table class="grid" id="grid"><thead><tr><th></th><th>60 dB<br>几乎无噪声</th><th>40 dB</th><th>30 dB</th><th>20 dB<br>噪声很强</th><th>新传感器<br>30 dB</th></tr></thead><tbody></tbody></table></div>
+<p class="note">判法：区间整体低于 1 算扩散更准，整体高于 1 算回归器更准，跨过 1 算分不出。区间是 95 % 区间，算进了测试图片的抽样和回归器换随机种子重训的波动（花卉上 6 次训练，行车场景的单独回归器 2 次）。<strong>没有算进扩散模型自己的波动</strong>：每个扩散模型只训练了一次。这张表是事后汇总，不是实验前登记的判定。</p>
+</section>
+
+<section id="sure">
+<h2>我们有多确定</h2>
+<div class="tiers">
+<div class="tier a"><h3>比较确定</h3><ul>
+<li>花卉上，噪声强时扩散更准：30、20 dB 误差低 21–33 %。去掉表现最差的两次回归器训练，也仍然低 16–25 %。</li>
+<li>花卉上，换一台没训练过的传感器，扩散明显更准：误差低 42–50 %。原因是扩散在推断时直接用这台传感器的响应，回归器只认识训练时那一台。</li>
+<li>行车场景上，噪声小时回归器更准：60 dB 时扩散的误差高 19–26 %，单独训练时 40 dB 也是。</li>
+<li>行车场景上，让一个模型同时管两类场景，天平移向扩散：回归器明显变差（误差高 7–46 %，事后按种子标准看超出它自己的波动），扩散模型几乎不变（高 2–3 %）。</li>
+<li>如果事先知道成像方式并专门为它训练（带噪声的空间降采样），回归器更准：三种设置下 150 次比较赢 149 次。代价是每换一种设置都要重训，约 5.7 小时。</li>
+</ul></div>
+<div class="tier b"><h3>有迹象，但不确定</h3><ul>
+<li>花卉 60 dB 时扩散略好，误差低约 4 %（单独训练的一对），区间刚好不到 1。扩散只训练了一次，这么小的差别可能是偶然。</li>
+<li>花卉 60 dB 时，联合回归器每个种子都比单独回归器差约 5 %（1.05 倍，区间 1.02–1.08）。它没有超过实验前定的 5 % 容差，所以判“未定”。</li>
+<li>行车场景上，强噪声和新传感器下扩散只比合并先验的联合回归器明显更准。和单独训练的回归器比分不出（只有 2 个种子，区间很宽）；和改进起点的联合回归器比，新传感器上只勉强更准（0.88 倍，区间 0.79–0.99）。</li>
+<li>行车场景上，回归器换成改进起点的版本后，天平仍移向扩散，但只勉强超出回归器的种子波动（2.6 个标准差，只有两个种子）。</li>
+</ul></div>
+<div class="tier c2"><h3>没有确立</h3><ul>
+<li>花卉上，数据变宽让天平移向扩散。这次每个回归器训练了 6 次，这个移动检测不到。检测不到不等于没有：区间允许从 −10 % 到 +14 %。</li>
+<li>花卉上，一个回归器管两类场景会更差：平均只差 1–2 %，区间约 0.90–1.14 倍。改进起点的版本这一条取决于种子 46、47（见下）。</li>
+<li>联合回归器变差主要来自起点（合并的高斯先验）还是来自数据混合：分不出，读作两者都有。</li>
+</ul></div>
+</div>
+<p class="note">所有结论的共同限制：传感器和噪声都是仿真的；只有两个数据集（花卉照片 50 张测试图、行车场景 50 个测试块）和一种网络大小；每个扩散模型只训练了一次，所以差别小的格子（如花卉 60 dB、行车场景新传感器对改进起点的回归器）可能经不起扩散自己的波动，差别大的格子（花卉的强噪声和新传感器、行车场景 60 dB）大概率不受影响。遇到完全没见过的场景时，两类方法都失效：误差是专门模型的 4.0–5.5 倍，扩散给出的 90 % 区间只覆盖 29–46 % 的真值。</p>
+</section>
+
+<section id="new">
+<h2>这次新实验：每个回归器训练 6 次</h2>
+<p>之前的结论大多来自每个回归器训练一次。上一次实验把每个回归器换一个随机种子再训练一次，发现同一个网络重训，误差就能差 1–14 %。花卉上“数据变宽对扩散有利”和“一个回归器管两类场景更差”都在这个波动范围里，所以这次给花卉上用到的 4 个回归器各加 4 个种子，每个网络共 6 次训练。随机种子决定网络的初始权重和训练数据的顺序。</p>
+<p>设计、判定规则和预测都在训练前提交。加到 6 个种子是你在任何新结果出来之前做的决定。16 次训练在 6 块 GPU 上跑了约 23 小时，评测 120 条记录。</p>
+<div class="strip" role="figure" aria-labelledby="strip-cap">
+<p id="strip-cap" style="margin:0 0 6px;font-weight:600">同一个配方，换随机种子重训，误差能差三分之一</p>
+<p class="note" style="margin:0 0 8px">每个点是一次训练在花卉测试图上的平均误差（RMSE，%；四个信噪比、50 张测试图的几何平均），越靠左越准。指向一个点可看它的种子。</p>
+<div id="strip"></div>
+<div class="axis"><span></span><div class="ticks" id="ticks"></div></div>
+<div class="key" style="margin-top:8px"><span><i class="sw" style="background:var(--reg);border-radius:50%"></i>回归器，一次训练</span><span><i class="sw" style="background:var(--panel);border:2px solid var(--reg);border-radius:50%"></i>同一种子在另一台机器上的训练</span><span><i class="sw" style="background:var(--reg);border-radius:50%;box-shadow:0 0 0 2px var(--acc)"></i>种子 46、47</span><span><i class="sw" style="background:var(--dif);transform:rotate(45deg)"></i>扩散模型（各一次）</span></div>
+</div>
+<p><strong>结果：</strong>只用花卉训练的回归器，7 次训练的平均误差从 1.92 % 到 2.55 %。同时管两类场景的回归器，6 次训练全落在这个范围里，所以看不出它更差（平均 1.01 倍）。“数据变宽对扩散有利”这一项变成了“检测不到变化”（+1 %，区间 −10 % 到 +14 %）。按现在的估计值，再加多少个回归器种子也不会让它显著。不过估计值落在 0 附近，有一部分是种子 46、47 拉过去的：只用种子 42–45 时它是 −5 %，同样的规则算出还要约 19 个种子。</p>
+<p><strong>种子 46、47 的情况：</strong>只用花卉训练的回归器，这两个种子从第一轮起就学得慢，误差比其他 5 次高 13–33 %。我们查了参数、代码、配置文件和环境，和其他种子都一样；同样种子、只换了起点的另一个回归器也正常。看起来是这个配方本身对随机种子敏感。按实验前的规定，它们保留在结果里。</p>
+<p>如果去掉这两个种子，只用 42–45（事后计算）：“数据变宽”两项仍是检测不到变化，合并先验的联合回归器仍看不出更差（1.07 倍，区间 0.94–1.22）。但改进起点的联合回归器会判为比单独回归器差 9 %（区间 1.02–1.16），它的“数据变宽”一项也几乎够到“扩散得益”（区间上端约 1.00）。所以花卉上关于改进起点版本的结论，取决于这两个种子。</p>
+<p><strong>这改变了什么：</strong>花卉上之前那次“单独训练”的回归器，碰巧是 7 次里最好的一次。用它做比较时回归器显得更强。6 次平均后，花卉上扩散相对单独回归器的优势反而更大（例如 30 dB 从 0.91 变成 0.79；其中一部分来自种子 46、47，只用 42–45 时是 0.84）。但“数据变宽让扩散额外得益”在花卉上不成立。</p>
+</section>
+
+<section id="pred">
+<h2>实验前的预测，6 条中 2 条成立</h2>
+<div class="scroll"><table class="t stack"><thead><tr><th>预测</th><th>结果</th><th>是否成立</th></tr></thead><tbody id="preds"></tbody></table></div>
+</section>
+
+<section id="terms">
+<h2>术语</h2>
+<dl>
+<dt>误差（RMSE）</dt><dd>还原出的光谱和真实光谱之间的均方根误差，按 [0, 1] 量程写成百分比，越低越好。</dd>
+<dt>信噪比（dB）</dt><dd>读数里信号和噪声的比例。60 dB 几乎无噪声，20 dB 噪声很强。</dd>
+<dt>扩散模型 B⁺</dt><dd>先学光谱的统计规律，还原时用已知的传感器响应引导采样。取 32 次采样的平均。</dd>
+<dt>回归器 D</dt><dd>一次前向直接输出光谱的网络。它从一个线性估计出发，学的是对这个估计的修正。</dd>
+<dt>单独训练 / 联合训练</dt><dd>只用一个数据集训练的模型，和用两个数据集一起训练、同时管两类场景的模型。</dd>
+<dt>改进起点</dt><dd>联合回归器的一个版本（D_X）：起点由两个数据集各自的线性估计按权重组合，权重由每张图的读数算出，看它更像哪个数据集。另一个版本（D_M）用两个数据集合并后的一个线性估计。</dd>
+<dt>随机种子</dt><dd>训练时的随机数起点，决定初始权重和数据顺序。换种子重训，看结果里有多少是偶然。</dd>
+<dt>数据集</dt><dd>花卉照片（50 张测试图，来自 45 张原图）和 HSI-Drive 行车场景（50 个测试块，来自 12 段录制，训练时没见过）。</dd>
+<dt>95 % 区间</dt><dd>按数据的抽样（以及能量到的训练波动）给出的合理范围。区间跨过“没有差别”时，就说分不出。</dd>
+</dl>
+</section>
+
+<section id="detail">
+<h2>统计细节：实验前登记的问题</h2>
+<p class="note">对数误差比在测试图之间配对，按原图聚类；6 个种子按种子配对，种子部分和测试图部分的方差合在一起，自由度用 Welch–Satterthwaite。主组用花卉单独回归器在本机的种子 42 重训，敏感性组换成另一台机器上的原始种子 42。两组的判定全部一致；把自由度改成 k − 1 的保守检查也一致。</p>
+<div class="scroll"><table class="t stack"><thead><tr><th>问题</th><th>主组：估计与 95 % 区间</th><th>判定</th><th>敏感性组</th><th>之前（种子 42）</th></tr></thead><tbody id="stats"></tbody></table></div>
+<p class="note">“一个回归器够用吗”：花卉上的格子以前多格判“否”，现在全部“未定”；把两个数据集合起来的总答案仍是“否”，靠的是行车场景的格子。改进起点的联合回归器的“确实更差”取决于种子 46、47：只用 42–45 时它会判为确实更差（1.09 倍，区间 1.02–1.16）。</p>
+<p class="note">种子标准差（花卉，四个信噪比平均的对数误差）：花卉单独回归器 0.106（7 次全算 0.111），花卉单独但用合并先验 0.056，联合回归器 0.050，改进起点的联合回归器 0.024。行车场景上（只报告，不判定）：改进起点的联合回归器比合并先验的好 14 %（0.862 倍，区间 0.825–0.902），6 个种子每个都是它更好；花卉上两者一样（1.006 倍，区间 0.955–1.060）。</p>
+</section>
+
+<footer>
+<p>来源：实验报告 <code>results/residual_warmstart/sensor/report__p3f_flower_seeds.json</code>（脚本 <code>scripts/sensor/compare_flower_seeds.py</code>，提交 e904fa7）和预注册 <code>docs/superpowers/specs/2026-12-19-flower-seeds-design.md</code>（b295074，裁定 2 在 b7d463a）。“谁的误差更低”和散点图由评测记录直接算出（事后汇总，<code>scripts/sensor/posthoc_who_better.py</code> → <code>diag__p3f_who_better.json</code>）。结果说明：<code>docs/superpowers/plans/2026-12-19-flower-seeds-RESULTS.md</code>。降采样、未见过场景、对照实验和行车场景的单独训练数字来自之前的结果说明（Phase 3c、3d、3e 和种子重复）。完整的技术结果页：<a href="https://claude.ai/artifact/Q7bgcqwPUtfHivVrwQEDUe">Phase 3c / 3d / 3e 结果</a>（还没有加入这次实验）。</p>
+</footer>
+</main>
+<script>
+{
+const cols=5;
+const rows=[
+ {ds:'花卉照片'},
+ {name:'各自单独训练',sub:'回归器 6 次训练',v:[[.965,.936,.994],[.930,.819,1.056],[.788,.696,.891],[.675,.564,.808],[.576,.533,.623]]},
+ {name:'一个模型管两类场景',sub:'回归器 D_M，6 次',v:[[1.003,.964,1.044],[.837,.791,.885],[.783,.723,.848],[.764,.695,.840],[.497,.456,.542]]},
+ {name:'同上，回归器用改进起点',sub:'回归器 D_X，6 次',v:[[1.028,.985,1.072],[.907,.873,.942],[.744,.715,.774],[.707,.649,.770],[.526,.487,.568]]},
+ {ds:'行车场景（HSI-Drive）'},
+ {name:'各自单独训练',sub:'回归器 2 次训练',v:[[1.261,1.178,1.351],[1.212,1.103,1.332],[1.153,.968,1.374],[.975,.548,1.734],[.916,.790,1.062]]},
+ {name:'一个模型管两类场景',sub:'回归器 D_M，6 次',v:[[1.201,1.123,1.284],[.946,.872,1.026],[.854,.765,.955],[.634,.572,.704],[.545,.469,.632]]},
+ {name:'同上，回归器用改进起点',sub:'回归器 D_X，6 次',v:[[1.186,1.115,1.263],[1.114,1.036,1.198],[1.060,.969,1.160],[.794,.732,.861],[.884,.787,.993]]}
+];
+const f2=x=>x.toFixed(2);
+const cell=([r,lo,hi])=>{
+  const k=hi<1?'d':lo>1?'r':'t';
+  const pc=x=>Math.round(+(x*100).toFixed(1));
+  const say=k==='d'?`扩散误差低 ${pc(1-r)} %`:k==='r'?`扩散误差高 ${pc(r-1)} %`:'分不出';
+  return `<td class="c ${k}"><b>${f2(r)}</b><i>${say}</i><small>${f2(lo)}–${f2(hi)}</small></td>`;
+};
+document.querySelector('#grid tbody').innerHTML=rows.map(o=>o.ds?`<tr><th class="ds" colspan="${cols+1}">${o.ds}</th></tr>`:
+  `<tr><td class="row">${o.name}<small>${o.sub}</small></td>${o.v.map(cell).join('')}</tr>`).join('');
+
+const lo=1.8,hi=2.6,pos=x=>((x-lo)/(hi-lo)*100).toFixed(2)+'%';
+const strip=[
+ {n:'花卉单独回归器',s:'D_F，7 次',p:[[2.012,'种子 42（本机重训）'],[2.188,'种子 43'],[2.126,'种子 44'],[1.979,'种子 45'],[2.549,'种子 46','bad'],[2.479,'种子 47','bad'],[1.919,'种子 42（另一台机器）','o']]},
+ {n:'联合回归器',s:'D_M，6 次',p:[[2.210,'种子 42'],[2.308,'种子 43'],[2.060,'种子 44'],[2.337,'种子 45'],[2.328,'种子 46'],[2.171,'种子 47']]},
+ {n:'联合，改进起点',s:'D_X，6 次',p:[[2.296,'种子 42'],[2.329,'种子 43'],[2.208,'种子 44'],[2.195,'种子 45'],[2.229,'种子 46'],[2.224,'种子 47']]},
+ {n:'扩散模型',s:'单独 1 次、联合 1 次',p:[[1.838,'单独训练','dd'],[1.880,'联合训练','dd']]}
+];
+document.getElementById('strip').innerHTML=strip.map(r=>`<div class="srow"><div class="slab">${r.n}<small>${r.s}</small></div><div class="track">${
+  r.p.map(([x,t,c])=>`<span class="dot ${c||''}" style="left:${pos(x)}" tabindex="0" role="img" aria-label="${t}：${x.toFixed(2)} %" data-t="${t}：${x.toFixed(2)} %"></span>`).join('')}</div></div>`).join('');
+document.getElementById('ticks').innerHTML=[1.8,2.0,2.2,2.4,2.6].map(x=>`<span style="left:${pos(x)}">${x.toFixed(1)} %</span>`).join('');
+
+const preds=[
+ ['花卉上两个联合回归器都确实比单独回归器差','平均只差 1–2 %，区间都跨过“没有差别”',0],
+ ['“一个回归器够用吗”在花卉上答“否”，只有 40 dB 一格判“否”','四格全部“未定”，答案“未定”',0],
+ ['花卉上数据变宽对扩散有利（两种联合回归器都是）','两种都是“检测不到变化”',0],
+ ['联合回归器变差的原因：两者都有','两者都有',1],
+ ['主组和敏感性组：“一个回归器够用吗”一致，其余两项不一致','七项判定全部一致',0],
+ ['只用花卉训练的回归器比联合回归器更受种子影响','成立：标准差 0.106、0.056 对 0.050、0.024',1]
+];
+document.getElementById('preds').innerHTML=preds.map(([a,b,ok])=>`<tr><td>${a}</td><td>${b}</td><td class="${ok?'ok':'no'}">${ok?'成立':'不成立'}</td></tr>`).join('');
+
+const st=[
+ ['联合回归器 ÷ 花卉单独回归器','1.010 倍（0.896–1.139）','没有确立','1.018 倍，同','1.15 倍'],
+ ['改进起点的联合回归器 ÷ 花卉单独回归器','1.016 倍（0.904–1.141）','没有确立','1.024 倍，同','1.20 倍'],
+ ['一个回归器够用吗（5 % 容差，按格判）','四格全部未定','未定','未定','否（40、30、20 dB 判否）'],
+ ['数据变宽后，扩散 ÷ 回归器的变化（联合回归器）','+1.3 %（−10.1 % 到 +14.2 %）','检测不到变化','+0.5 %，同','−11 %，扩散得益'],
+ ['同上（改进起点的联合回归器）','+0.7 %（−10.3 % 到 +13.2 %）','检测不到变化','−0.05 %，同','−14 %，扩散得益'],
+ ['变差的原因：起点还是数据混合','−0.024（−0.198 到 +0.151）','两者都有','两者都有','主要是起点（勉强过线）']
+];
+document.getElementById('stats').innerHTML=st.map(r=>`<tr>${r.map((c,i)=>`<td${i===1||i===3||i===4?' class="n"':''}>${c}</td>`).join('')}</tr>`).join('');
+}
+</script>
+</body>
+</html>

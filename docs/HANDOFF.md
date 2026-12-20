@@ -437,6 +437,7 @@ $PY docs/analysis/phase3_page/build_page.py --lang zh
 | Phase 3d | `specs/2026-12-17-two-dataset-design.md`（含两次裁定） | `plans/2026-12-17-two-dataset-RESULTS.md` |
 | Phase 3e | `specs/2026-12-19-mixture-prior-regressor-design.md` | `plans/2026-12-19-mixture-prior-RESULTS.md` |
 | 种子重复 | `specs/2026-12-19-seed-repeat-design.md` | `plans/2026-12-19-seed-repeat-RESULTS.md` |
+| 花上 6 个种子 | `specs/2026-12-19-flower-seeds-design.md` | `plans/2026-12-19-flower-seeds-RESULTS.md` |
 
 以上路径都在 `docs/superpowers/` 下。Phase 3 的执行账本（全部裁定）在
 `results/residual_warmstart/sensor/sdd_archive/2026-11-04-sensor-degradation-diffusion/progress.md`。
@@ -444,10 +445,11 @@ $PY docs/analysis/phase3_page/build_page.py --lang zh
 
 ---
 
-## 12. 2026-12-18 / 12-19 补充：Phase 3c、Phase 3d、对照实验、Phase 3e 和种子重复
+## 12. 2026-12-18 / 12-20 补充：Phase 3c、Phase 3d、对照实验、Phase 3e、种子重复和花上 6 个种子
 
 由 12-17 接手的 Claude Code 会话完成，在分支 `phase3c-downsample-regressor` 上。写这一节时该分支还没有合并到 `master`，也没有推送。
-每组实验都先提交了预注册，再训练和评测：Phase 3c、Phase 3d（含对照实验）、Phase 3e 和种子重复。全部数字和核对过程见 §11 里的四份结果笔记。
+每组实验都先提交了预注册，再训练和评测：Phase 3c、Phase 3d（含对照实验）、Phase 3e、种子重复和花上 6 个种子。全部数字和核对过程见 §11 里的五份结果笔记。
+**12-20 的更新：** 花上 6 个种子的实验推翻了下文 §12.2、§12.4、§12.5 里关于花的判定（见 §12.6）；关于 HSI-Drive 的说法不受影响。
 
 ### 12.1 Phase 3c：带噪声的空间降采样，回归器专门训练
 
@@ -506,6 +508,8 @@ $PY docs/analysis/phase3_page/build_page.py --lang zh
 | 对照实验 | 训练 `runs/regress_fam_l1_{flower,drive}_pooledprior_b64/`（只在磁盘上）；评测队列 `scripts/sensor/queue_centre_control.py`；比较脚本 `scripts/sensor/compare_centre_control.py`，报告 `sensor/report__p3d_centre_control.json` |
 | Phase 3e（混合先验） | 先验 `linear_prior_mix_flower_drive.npz`（只在磁盘上，由 `scripts/sensor/make_mixture_prior.py` 生成一次）；配置 `sensor/config_flower_drive_mix.json`；混合先验下的起点和尺度图 `data_loader/mixture_mmse.py`（数据集里的分支在 `data_loader/hfd_sensor_sim.py`）；队列 `scripts/sensor/queue_mixture_prior.py`；比较 `scripts/sensor/compare_mixture_prior.py`，报告 `sensor/report__p3e_mixture_prior.json`；监控诊断 `scripts/sensor/diag_mixture_monitoring.py`，`sensor/diag__p3e_monitoring.json`；训练 `runs/regress_fam_l1_flowerdrive_mixprior_b64/` |
 | 种子重复 | 训练 `runs/*_s43_b64/` 和 `runs/regress_fam_l1_flower_rerun_b64/`（只在磁盘上）；队列 `scripts/sensor/queue_seed_repeat.py`；比较 `scripts/sensor/compare_seed_repeat.py`，报告 `sensor/report__p3s_seed_repeat.json`；参数核对 `scripts/sensor/check_run_args.py`（结果在 `args_checks/`） |
+| 花上 6 个种子 | 训练 `runs/*_s4{4,5,6,7}_b64/`（16 个，只在磁盘上）；队列 `scripts/sensor/queue_flower_seeds.py`；比较 `scripts/sensor/compare_flower_seeds.py`，报告 `sensor/report__p3f_flower_seeds.json`；事后汇总 `scripts/sensor/posthoc_who_better.py`，`sensor/diag__p3f_who_better.json` |
+| 给外行看的结论页 | `docs/conclusion_report.zh.html`（手写，数字来自上面两份文件和之前的结果笔记）；线上版本 `https://claude.ai/artifact/Unj9dXC6JuJGDtfZAYZFN4` |
 | 结果页面 | `docs/phase3cd_results.zh.html`，由 `docs/analysis/phase3cd_page/build_page.py` 从六份报告和 `diag__p3e_monitoring.json` 生成（D_X ÷ D_M 的同种子对比直接由评测记录算出）（少数背景数字是手写的，页脚列出了来源）；线上版本 `https://claude.ai/artifact/Q7bgcqwPUtfHivVrwQEDUe`（只有中文版） |
 
 ### 12.4 Phase 3e：以混合先验为起点的联合回归器（12-19）
@@ -538,10 +542,29 @@ $PY docs/analysis/phase3_page/build_page.py --lang zh
 - 扩散先验没有重复，所有涉及 B⁺ 的判定仍然只有一个种子。
 - 我的一个失误：启动脚本有竞争，D_V|P 种子 43 和 D_X 种子 43 共用了 GPU 3（D_V|P 的整个训练、D_X 的前 50 轮），违背了"有人用就等"的做法。训练日志没有异常：没有跳步，没有非有限值，每轮用时正常。
 
-### 12.6 接下来
+### 12.6 花上 6 个种子（12-19 至 12-20）
 
-1. 花上的结论被种子波动淹没。要在花上下结论，需要更多种子（例如每个网络 3–4 个），或者先找出为什么花的单数据集回归器波动这么大。
-2. 扩散先验也没有重复过种子；B⁺ 那一侧的波动未知。
+结果笔记 `docs/superpowers/plans/2026-12-19-flower-seeds-RESULTS.md`，给外行看的结论页 `docs/conclusion_report.zh.html`。
+花上用到的四个回归器（D_F、D_F|P、D_M、D_X）各加种子 44–47，每个网络共 6 个种子（用户在任何新结果出来前决定加到 6 个，裁定 2）。扩散先验没有重复。
+
+- **花上，3d 和 3e 关于花的判定全部不成立了。**
+  - 联合回归器 ÷ 花专门回归器：D_M 1.010（区间 0.896–1.139），D_X 1.016（0.904–1.141）。种子 42 时是 1.15 和 1.20，现在都没有确立。
+  - "数据变宽对扩散有利"：Q2 +0.013（−0.107 到 +0.133），QX2 +0.007。种子 42 时是 −11 % 和 −14 %，现在两组都是"检测不到变化"。
+  - Q1、QX1 花上的格子全部"未定"。两个数据集合起来的答案仍是"否"，靠 HSI-Drive 的格子。
+  - 主组和敏感性组判定全部一致，自由度改成 k − 1 也一样。
+- **D_F 的种子 46、47 训练得明显差**（误差高 13–33 %）。独立核对查了参数、代码、输入、初始权重和学习曲线，找不到系统原因，判为有效的重复：D_F 这个配方本身对种子敏感（种子标准差 0.106，其他网络 0.024–0.056）。
+  只用种子 42–45（事后）时，T、Q2、QX2 的判定不变，但 D_X 会判为"确实比 D_F 差"（1.088，1.021–1.158），所以花上关于 D_X 的判定取决于这两个种子。
+- **谁更准（事后汇总，算进回归器种子波动，扩散只有一次训练）：**
+  - 花：30、20 dB 扩散误差低 21–33 %（只用 42–45 也低 16–25 %）；设备 2 低 42–50 %；60 dB 两者接近。
+  - HSI-Drive：专门回归器 60、40 dB 明显更准，30 dB 以下和设备 2 分不出（只有 2 个种子）；扩散只在比联合回归器时、20 dB 和设备 2 上更准。
+- HSI-Drive 上 D_X 比 D_M 好 14 %（0.862，0.825–0.902），6 个种子都如此。
+- 6 条预测成立 2 条（第 4、6 条）。
+- 四项独立核对（重算全部 1,638 个数值、记录完整性和来源、D_F 种子 46/47、解读）都通过；解读核对指出了初稿里几处说得太满，已改。
+
+### 12.7 接下来
+
+1. 花上已经做到每个网络 6 个种子（§12.6），数据变宽的判定是"检测不到变化"，按当前估计值再加回归器种子也定不下来。若还想在花上追，应先弄清 D_F 为什么有时训练很差（同样初始权重换成合并先验就正常），而不是再加种子。
+2. 扩散先验没有重复过种子；B⁺ 那一侧的波动未知。现在"谁更准"里差别小的格子（花 60 dB、HSI-Drive 设备 2 对 D_X）最依赖这一点。
 3. 检验花上 D_X 为什么没受益：用数据集标签作权重训练 D_X，和/或把两个数据集的损失权重拉平；每组至少两个种子，先预注册。
 4. 把起点和尺度图分开的对照：合并先验的起点配专门先验的尺度图。原来是为了检验 HSI-Drive 60 dB 的反常，这个反常在种子 43 上已经不出现，这条的动机变弱。
 5. 用户还没有决定是否加入 HSI-Drive v2（752 个 cube，在用户的云盘里，不在磁盘上）。
