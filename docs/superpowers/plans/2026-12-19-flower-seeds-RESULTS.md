@@ -268,6 +268,61 @@ The values are in `sensor/diag__p3f_who_better.json`.
 - It also holds the seeds-42–45 verdicts and each run's geometric-mean RMSE.
 - Two independent recomputations with separate code agree.
 
+## 7a. Post hoc: each joint network against each dataset's specialist (added 2026-12-21)
+
+Added for the conclusion page's section "one model for both". Ratio = joint network / that dataset's specialist; > 1 means
+the joint network is worse.
+
+- Diffusion: B⁺_M / B⁺_spec, one run per prior, so the interval holds the cube part only.
+- Regressors: paired by seed with `compare_flower_seeds.interval`.
+  - Flowers: seeds 42–47, with D_F's seed 42 the rerun.
+  - HSI-Drive: seeds 42 and 43, because D_V has two seeds. The seed part therefore has 1 df, and the Welch df is 1.2–1.7
+    in the cells that cross 1.
+
+| Setting | F: B⁺_M / B⁺_F | F: D_M / D_F (6) | F: D_X / D_F (6) | V: B⁺_M / B⁺_V | V: D_M / D_V (2) | V: D_X / D_V (2) |
+|---|---|---|---|---|---|---|
+| 60 dB | 1.090 [1.061, 1.120] | 1.049 [1.017, 1.081] | 1.023 [0.987, 1.061] | 1.020 [0.956, 1.087] | 1.082 [1.035, 1.132] (per seed 1.071, 1.094) | 1.091 [0.815, 1.459] (per seed 1.052, 1.131) |
+| 40 dB | 0.983 [0.959, 1.008] | 1.092 [0.954, 1.250] | 1.008 [0.878, 1.157] | 1.040 [0.984, 1.100] | 1.347 [1.146, 1.584] (per seed 1.298, 1.399) | 1.166 [0.889, 1.529] (per seed 1.117, 1.216) |
+| 30 dB | 0.967 [0.938, 0.997] | 0.973 [0.840, 1.126] | 1.023 [0.898, 1.166] | 1.037 [0.942, 1.142] | 1.414 [0.950, 2.106] (per seed 1.331, 1.503) | 1.127 [0.866, 1.468] (per seed 1.078, 1.179) |
+| 20 dB | 1.058 [1.010, 1.107] | 0.934 [0.761, 1.145] | 1.009 [0.841, 1.210] | 1.027 [0.968, 1.090] | 1.602 [0.747, 3.439] (per seed 1.464, 1.754) | 1.256 [0.570, 2.768] (per seed 1.153, 1.368) |
+| device 2, 30 dB | 0.924 [0.896, 0.954] | 1.071 [1.025, 1.118] | 1.013 [0.959, 1.069] | 1.079 [0.994, 1.172] | 1.797 [1.446, 2.234] (per seed 1.705, 1.895) | 1.103 [0.863, 1.409] (per seed 1.060, 1.148) |
+
+- **A flowers-only model is no single model for both.** On HSI-Drive it has 4.0–5.5 times the specialist's error, for
+  both D and B⁺ (`report__p3d_two_domains.json`, cross; the regressor there is seed 42 only).
+- **Joint diffusion changes little.**
+  - Flowers: −7.6 % to +9.0 % (exactly +9.05 % at 60 dB). The 60 dB +9 % and 20 dB +6 % exclude 1; so do the 30 dB −3 % and device 2 −8 %.
+  - HSI-Drive: +2 % to +8 %, and every interval contains 1.
+  - Each prior is one run. The regressors' seed-to-seed spread (1–14 %) suggests that differences of this size need
+    repeat runs before they are read as effects, so the conclusion page does not colour these rows.
+- **Joint regressors on the flowers: no clear effect.**
+  - D_M is above 1 at 60 dB (+5 %) and on device 2 (+7 %). Every D_X interval and the other D_M intervals contain 1,
+    reaching up to 1.21–1.25.
+  - The sensitivity set (D_F seed 42 = original run) gives the same classification.
+  - With seeds 42–45 only, D_X / D_F is established worse (section 7); the six-seed null depends on seeds 46 and 47.
+- **Joint regressors on HSI-Drive: worse in every cell, for both seeds.**
+  - Per seed, D_M runs 1.07–1.90 and D_X 1.05–1.37.
+  - With seed variation in the interval, three D_M cells exclude 1: 60 dB, 40 dB and device 2. D_M at 30 and 20 dB and
+    all five D_X cells cross 1, because two seeds give almost no df.
+  - The pre-registered two-seed verdicts (`report__p3s_seed_repeat.json`, S3) judge against the 5 % tolerance, with a
+    seed-averaged, cube-only SE:
+    - D_M: undecided at 60 dB, "no" at 40, 30 and 20 dB.
+    - D_X: "no" at all four device-1 SNRs.
+    - Device 2: reported only.
+  - SNR-averaged, D_M is 1.348 and D_X 1.158 times D_V. The seed-repeat note's post hoc yardstick puts these at 9.4 σ
+    and 4.6 σ.
+  - The conclusion page marks these cells "worse in both runs" (both per-seed ratios > 1), a state distinct from the
+    interval-based one.
+- **D_X recovers much of D_M's loss on HSI-Drive.** It is 0.862 [0.825, 0.902] times D_M, with all six seeds favouring
+  D_X, and about equal at 60 dB (1.012 [0.981, 1.044]). It is still worse than the specialist.
+
+The values are in `sensor/diag__p3f_joint_vs_specialist.json`.
+- It is written once by `scripts/sensor/posthoc_joint_vs_specialist.py` (commit 3c9a512).
+- It also holds the sensitivity variant and each model's geometric-mean RMSE per setting. In that block, L is the L of
+  the D_M records (the pooled-prior linear estimate), and B_spec and B_M are B⁺.
+- An independent recomputation with separate statistics code agrees to 5e-15. It checks all 650 fields and the 110
+  numbers on the page, and cross-checks the F2 cells of this report, the S3 cells of the seed-repeat report and the Bp
+  cells of the two-dataset report.
+
 ## 8. The predictions (spec §4)
 
 | | prediction | outcome |

@@ -509,7 +509,7 @@ $PY docs/analysis/phase3_page/build_page.py --lang zh
 | Phase 3e（混合先验） | 先验 `linear_prior_mix_flower_drive.npz`（只在磁盘上，由 `scripts/sensor/make_mixture_prior.py` 生成一次）；配置 `sensor/config_flower_drive_mix.json`；混合先验下的起点和尺度图 `data_loader/mixture_mmse.py`（数据集里的分支在 `data_loader/hfd_sensor_sim.py`）；队列 `scripts/sensor/queue_mixture_prior.py`；比较 `scripts/sensor/compare_mixture_prior.py`，报告 `sensor/report__p3e_mixture_prior.json`；监控诊断 `scripts/sensor/diag_mixture_monitoring.py`，`sensor/diag__p3e_monitoring.json`；训练 `runs/regress_fam_l1_flowerdrive_mixprior_b64/` |
 | 种子重复 | 训练 `runs/*_s43_b64/` 和 `runs/regress_fam_l1_flower_rerun_b64/`（只在磁盘上）；队列 `scripts/sensor/queue_seed_repeat.py`；比较 `scripts/sensor/compare_seed_repeat.py`，报告 `sensor/report__p3s_seed_repeat.json`；参数核对 `scripts/sensor/check_run_args.py`（结果在 `args_checks/`） |
 | 花上 6 个种子 | 训练 `runs/*_s4{4,5,6,7}_b64/`（16 个，只在磁盘上）；队列 `scripts/sensor/queue_flower_seeds.py`；比较 `scripts/sensor/compare_flower_seeds.py`，报告 `sensor/report__p3f_flower_seeds.json`；事后汇总 `scripts/sensor/posthoc_who_better.py`，`sensor/diag__p3f_who_better.json` |
-| 给外行看的结论页 | `docs/conclusion_report.zh.html`（手写，数字来自上面两份文件和之前的结果笔记）；线上版本 `https://claude.ai/artifact/Unj9dXC6JuJGDtfZAYZFN4` |
+| 给外行看的结论页 | `docs/conclusion_report.zh.html`（手写，数字来自上面两份文件和之前的结果笔记）；线上版本 `https://claude.ai/artifact/Unj9dXC6JuJGDtfZAYZFN4`。12-21 加了“一个模型管两类”一节，数字来自 `sensor/diag__p3f_joint_vs_specialist.json`（`scripts/sensor/posthoc_joint_vs_specialist.py`，事后汇总；结果笔记 §7a） |
 | 结果页面 | `docs/phase3cd_results.zh.html`，由 `docs/analysis/phase3cd_page/build_page.py` 从六份报告和 `diag__p3e_monitoring.json` 生成（D_X ÷ D_M 的同种子对比直接由评测记录算出）（少数背景数字是手写的，页脚列出了来源）；线上版本 `https://claude.ai/artifact/Q7bgcqwPUtfHivVrwQEDUe`（只有中文版） |
 
 ### 12.4 Phase 3e：以混合先验为起点的联合回归器（12-19）
