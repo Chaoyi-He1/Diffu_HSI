@@ -18,6 +18,7 @@ from data_loader.scenarios import (has_naive, has_pixels, interp_then_mmse, meas
 from data_loader.sensor_config import training_sha
 from data_loader.sensor_forward import measure, sigma_from_snr
 from data_loader.sensor_model import load_sensor
+from data_loader.spatial_mmse import SpatialPosterior, check_spatial, is_spatial, prior_tables, spatial_maps
 from data_loader.warmstart_paths import PRIOR
 
 MODES_FWD = ('sequential', 'snapshot')
@@ -86,6 +87,10 @@ class HFDSensorSim(torch.utils.data.Dataset):
             check_mixture(p)
             if scenario is not None or centre != 'mmse':
                 raise ValueError('a mixture prior is read only without a scenario and with the MMSE centre')
+        if is_spatial(p):                        # spec 2026-12-21 spatial-linear-baseline (data_loader/spatial_mmse.py)
+            check_spatial(p)
+            if centre != 'mmse' or (scenario is not None and scenario['noise']['kind'] != 'gaussian'):
+                raise ValueError('a spatial prior is read only with the MMSE centre and white Gaussian noise')
         self.centre, self.s_table = centre, s_table
         self.data_root, self.prior_path, self.split, self.setting, self.config = \
             data_root, prior_path, split, setting, config
@@ -104,9 +109,15 @@ class HFDSensorSim(torch.utils.data.Dataset):
                 self.state_indices = state_indices(self.sensor['R'].shape[1], scenario['states'])
             self.R = scenario_R(self.sensor['R'], load_sensor('device2', data_root)['R'], scenario)
             self.R_sha256 = hashlib.sha256(np.ascontiguousarray(self.R, dtype=np.float64).tobytes()).hexdigest()
-        self.prior = dict(p) if is_mixture(p) else {k: p[k] for k in ('mu', 'C', 's') if k in p}
-        self.mixture = is_mixture(self.prior)
+        self.prior = dict(p) if is_mixture(p) or is_spatial(p) else {k: p[k] for k in ('mu', 'C', 's') if k in p}
+        self.mixture, self.spatial = is_mixture(self.prior), is_spatial(self.prior)
         self.A = expand_matrix(self.wavelens, 64)
+        self.post = None
+        if self.spatial:
+            self.post = SpatialPosterior(self.prior, self.R, self.A)
+            if np.array_equal(self.R, self.prior['R']) and prior_tables(self.prior):      # the snapshot tables are device 1's
+                self.post.use_tables(prior_tables(self.prior))
+            self.prior = {k: v for k, v in self.prior.items() if not k.startswith('snap_')}
         self.d = 1
         self.s_floor_tr = 2 * config['s_floor01']
         self.sigma_d = self.s_floor_tr
@@ -152,6 +163,8 @@ class HFDSensorSim(torch.utils.data.Dataset):
         if self.mixture:
             x0_hat, s64, w = mixture_maps(y, mask if snapshot else None, self.R, self.prior, sigma, self.A)
             extra['w_mix'] = np.asarray(w, np.float64)
+        elif self.spatial:
+            x0_hat, s64 = spatial_maps(self.post, y, mask if snapshot else None, sigma)
         else:
             x0_hat, s64 = mmse_maps(y, mask if snapshot else None, self.R, self.prior, sigma, self.A)
         x = ((2.0 * x01 - 1.0) @ self.A.T).astype(np.float32)
@@ -173,6 +186,9 @@ class HFDSensorSim(torch.utils.data.Dataset):
             x0_hat, s64 = interp_then_mmse(m['y'], m['measured'], self.R, self.prior, sigma, self.A, np.zeros(self.R.shape[1]))
             if self.s_table is not None:
                 s64 = interp_s_map(m['measured'], self.s_table, 0.0)
+        elif self.spatial:                       # with a pixel pattern only the mean exists (sd_eval scores it as a point estimate)
+            x0_hat, s64 = (self.post.pixels(m['y'], m['measured'], sigma), np.zeros(x.shape, np.float32)) if has_pixels(self.scenario) \
+                else self.post.sequential(m['y'], sigma)
         else:
             x0_hat, s64 = mmse_maps_general(m['y'], m['mask'], m['noise_var'], self.R, self.prior, self.A)
         out = dict(x=x, y=m['y'], x0_hat=np.asarray(x0_hat, np.float32),
@@ -195,7 +211,7 @@ class HFDSensorSim(torch.utils.data.Dataset):
                      sensor_device=self.sensor['device'], R_sha256=self.R_sha256, seed_scheme=SEED_SCHEME)
         if self.file_lists is not None:
             extra['file_lists'] = self.file_lists
-        if self.mixture:                         # only these runs carry the key; earlier metas are unchanged
+        if self.mixture or self.spatial:         # only these runs carry the key; earlier metas are unchanged
             extra['prior_kind'] = str(np.asarray(self.prior['kind']))
         if self.centre == 'interp':              # only these runs carry the keys; Phase 3 metas are unchanged
             extra.update(centre='interp', scenario=self.scenario, scenario_sha=scenario_sha(self.scenario),

@@ -144,7 +144,12 @@ GPUs about 45 h; part 1's report after about 21 h.
 
 ## 8. Rulings
 
-None yet. Before this spec was committed: (a) the domain was built once in a temporary directory to test the code, and three trainings of a few
+1. (2026-12-21, before any training) The user paused the launch and asked for an independent review of the design. It found that a spatial-spectral linear estimate, which this spec
+   does not contain, beats both networks on the calibration cubes of the earlier datasets. No network of this spec is trained until the spec
+   `2026-12-21-spatial-linear-baseline-design.md` has run and this one is revised. The review and my check of it also scored that estimate and L on this phase's *calibration* patches
+   (0.6-0.7 % against 1.7-1.8 % at 30 dB); no oral test patch was scored.
+
+Before this spec was committed: (a) the domain was built once in a temporary directory to test the code, and three trainings of a few
 hundred steps and one tiny end-to-end run (64 training files, one epoch) were made on it; the end-to-end run scored six *calibration* patches of
 fold 0 (linear estimate 1.81 % at 30 dB). No test patch was scored. (b) An independent review changed sections 3 to 6: a third seed for the
 specialists, the trend O1b in place of a pattern rule that the flowers themselves would have failed, the joint runs' own variance in O2-O4, six D_X seeds

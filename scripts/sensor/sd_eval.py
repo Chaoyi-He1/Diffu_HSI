@@ -26,6 +26,9 @@ Phase 3e (spec 2026-12-19 mixture-prior regressor): --prior may be a mixture pri
 then only L and D are scored, L and D's input are the mixture's centre and scale map, and the record keeps every cube's
 component weights (mix_weights, in the order of mix_names).
 
+Spec 2026-12-21 spatial-linear-baseline: --prior may be a spatial prior (make_spatial_prior.py). L is then the spatial-spectral
+linear estimate W, and D a regressor trained around it. With a pixel pattern only L is scored, as a point estimate.
+
 Phase 3c (spec 2026-12-17): DT, with --regress_px, is the regressor trained for this very pixel setting, around the
 L_interp_plain estimate (main_2d_residual_fsdp.py --pixel_scenario); its scale map comes from the checkpoint's meta.
 
@@ -53,7 +56,7 @@ from data_loader.sensor_forward import guidance_operator  # noqa: E402
 from data_loader.warmstart_paths import DATA_ROOT, PRIOR, file_sha256, git_head  # noqa: E402
 from model.diffusion_trainer import DiffusionTrainer  # noqa: E402
 from model.guidance import LinearMeasurement, draw_guided  # noqa: E402
-from model.posterior_draw import kernel_sha256, load_kernel, posterior_draws  # noqa: E402
+from model.posterior_draw import frequency_draws, kernel_sha256, load_frequency_kernel, load_kernel, posterior_draws  # noqa: E402
 from model.residual_wrapper import LOGVAR_RANGE, build_residual_model, compose, regress_forward, varhead_forward  # noqa: E402
 from data_loader.hfd_residual import limit_worker_threads  # noqa: E402
 from scripts.eval_warmstart import class_of, load_subset  # noqa: E402
@@ -61,17 +64,17 @@ from scripts.sensor.scenarios_3b import SCENARIOS  # noqa: E402
 from scripts.uq.metrics import min_k_for  # noqa: E402
 from scripts.uq_eval import gaussian_metrics, point_metrics, sample_metrics  # noqa: E402
 
-METHODS = ('L', 'L_demosaic', 'L_naive', 'L_interp', 'L_interp_plain', 'D', 'D_naive', 'DT', 'V', 'C', 'C1', 'B', 'Bp')
+METHODS = ('L', 'L_demosaic', 'L_naive', 'L_interp', 'L_interp_plain', 'D', 'D_naive', 'DT', 'V', 'C', 'C1', 'B', 'Bp', 'Bf')
 INTERP_METHODS = ('L_interp', 'L_interp_plain')  # L_interp_plain: the same interpolation with sigma^2 on every pixel (e2 = 0),
 #                                                  i.e. the per-pixel MMSE estimate interpolated over the image; opt-in only
 EVAL_DIR = os.path.join(SENSOR_DIR, 'eval')
-CKPT_FLAG = {'D': 'regress', 'D_naive': 'regress', 'DT': 'regress_px', 'V': 'varhead', 'C': 'cond', 'C1': 'cond', 'B': 'uncond', 'Bp': 'uncond'}
-SHARED_MODEL = ('C1', 'Bp', 'D_naive')          # methods that reuse another method's model (C, B, D)
+CKPT_FLAG = {'D': 'regress', 'D_naive': 'regress', 'DT': 'regress_px', 'V': 'varhead', 'C': 'cond', 'C1': 'cond', 'B': 'uncond', 'Bp': 'uncond', 'Bf': 'uncond'}
+SHARED_MODEL = ('C1', 'Bp', 'Bf', 'D_naive')          # methods that reuse another method's model (C, B, D)
 NAIVE_METHODS = ('L_naive', 'D_naive')          # Phase 3b: non-Gaussian noise scenarios only
 SCENARIO_CONSTS = os.path.join(SENSOR_DIR, 'scenario_consts.json')
 N_E2_CUBES = 20                                 # L_interp: e2 from the first 20 calibration cubes, seed 0
-GUIDED = ('B', 'Bp')                            # both are scored on the same K guided draws
-MIXTURE_METHODS = ('L', 'D')                    # Phase 3e: what a mixture prior's record scores
+GUIDED = ('B', 'Bp', 'Bf')                      # all are scored on the same K guided draws
+MIXTURE_METHODS = ('L', 'D')                    # Phase 3e: what a mixture prior's record scores; the same for a spatial prior
 FLAG_MODE = {'regress': 'regress_fam', 'regress_px': 'regress_fam', 'varhead': 'varhead_fam', 'cond': 'cond_fam', 'uncond': 'uncond'}
 FLAG_ALLOWED_MODES = {**{f: (m,) for f, m in FLAG_MODE.items()}, 'uncond': ('uncond', 'uncond_tt')}   # B: either prior
 SAMPLED_FLAGS = ('cond', 'uncond')              # sampled on N_TIMESTEPS steps
@@ -143,6 +146,8 @@ def _resolve(args, snapshot, naive, pixels, gaussian):
             raise ValueError('L_demosaic needs --mode snapshot (there is no mosaic to demosaic in sequential mode)')
         if 'Bp' in args.methods and not getattr(args, 'b_kernel', None):
             raise ValueError('Bp needs --b_kernel (the kernel file fit_b_kernel.py wrote)')
+        if 'Bf' in args.methods and (not getattr(args, 'f_kernel', None) or snapshot or pixels or not gaussian):
+            raise ValueError('Bf needs --f_kernel (fit_frequency_kernel.py) and a sequential setting with white Gaussian noise on every pixel')
         for m in NAIVE_METHODS:
             if m in args.methods and not naive:
                 raise ValueError(f'{m} needs a --scenario with non-Gaussian noise (poisson / saturation / quantisation)')
@@ -155,7 +160,7 @@ def _resolve(args, snapshot, naive, pixels, gaussian):
         return [m for m in METHODS if m in args.methods]
     return [m for m in METHODS if m == 'L' or (m == 'L_demosaic' and snapshot)
             or (m == 'L_naive' and naive) or (m == 'L_interp' and pixels and gaussian)
-            or (m in CKPT_FLAG and getattr(args, CKPT_FLAG[m], None) and (m != 'Bp' or getattr(args, 'b_kernel', None))
+            or (m in CKPT_FLAG and m != 'Bf' and getattr(args, CKPT_FLAG[m], None) and (m != 'Bp' or getattr(args, 'b_kernel', None))
                 and (m != 'D_naive' or naive) and (m != 'DT' or (pixels and gaussian)))]
 
 
@@ -297,6 +302,12 @@ def run_eval(models, ds, loader, args, cfg, provenance, device):
             raise ValueError(f"--b_kernel {args.b_kernel} was fitted for another prior checkpoint "
                              f"({kmeta['uncond_sha256'][:12]}... vs {provenance['uncond']['sha256'][:12]}...)")
         kernel = dict(path=os.path.abspath(args.b_kernel), sha256=kernel_sha256(Sigma_e), meta=kmeta)
+    f_kernel = None
+    if 'Bf' in methods:                          # spec 2026-12-21 spatial-linear-baseline
+        Sigma_f, f_bins, fmeta = load_frequency_kernel(args.f_kernel)
+        if fmeta['uncond_sha256'] != provenance['uncond']['sha256']:
+            raise ValueError(f'--f_kernel {args.f_kernel} was fitted for another prior checkpoint')
+        f_kernel = dict(path=os.path.abspath(args.f_kernel), sha256=kernel_sha256(Sigma_f), meta={k: v for k, v in fmeta.items() if k != 'files'})
     if guided:
         trainer_B = DiffusionTrainer(device=device, n_timesteps=N_TIMESTEPS, loss_type='l1', prediction_type=b_pt,
                                      snr_gamma=None)               # B's prior may be x0-prediction; C keeps the 'v' trainer
@@ -315,7 +326,8 @@ def run_eval(models, ds, loader, args, cfg, provenance, device):
         cond = {'sensor': None, 'x0_hat': x0_hat, 's_post': s_post}
         shape = tuple(x.shape)
         if 'L' in methods:
-            _extend(acc, 'L', gaussian_metrics(x0_hat, s_raw, x))
+            point = getattr(ds, 'spatial', False) and scen is not None and has_pixels(scen)      # no variance there
+            _extend(acc, 'L', point_metrics(x0_hat, x) if point else gaussian_metrics(x0_hat, s_raw, x))
         if 'L_demosaic' in methods:
             xd, sd = _demosaic_baseline(batch, ds, sigma, cfg['e2_demosaic'])
             _extend(acc, 'L_demosaic', gaussian_metrics(xd.to(device), sd.to(device), x))
@@ -373,6 +385,8 @@ def run_eval(models, ds, loader, args, cfg, provenance, device):
                 _extend(acc, 'B', sample_metrics(draws, x))
             if 'Bp' in methods:
                 _extend(acc, 'Bp', sample_metrics(posterior_draws(draws, H_op, b_op, y, sigma2, Sigma_e, mask=mask), x))
+            if 'Bf' in methods:
+                _extend(acc, 'Bf', sample_metrics(frequency_draws(draws, H_op, b_op, y, sigma2, Sigma_f, f_bins), x))
             if getattr(args, 'save_draws', None):
                 saved.append(draws.half().cpu().numpy())
         print(f'batch {bi + 1}/{len(loader)} ({time.time() - t0:.0f} s)', flush=True)
@@ -389,6 +403,8 @@ def run_eval(models, ds, loader, args, cfg, provenance, device):
                 git_head=git_head(), created=time.strftime('%Y-%m-%dT%H:%M:%S'),
                 seconds=time.time() - t0, seeds=list(range(K)), device=str(device),
                 batch_size=int(args.batch_size), limit_files=int(args.limit_files))
+    if f_kernel is not None:
+        prov['f_kernel'] = f_kernel
     if getattr(ds, 'file_lists', None):
         prov['file_lists'] = ds.file_lists
     if scen is not None:                         # Phase 3b keys, only on scenario records
@@ -406,6 +422,8 @@ def run_eval(models, ds, loader, args, cfg, provenance, device):
             raise ValueError(f'{len(mixw)} mixture weights for {len(ds)} cubes')
         rec.update(mix_weights=mixw, mix_names=[str(n) for n in np.asarray(ds.prior['names']).tolist()],
                    prior_kind=str(np.asarray(ds.prior['kind'])), prior_sha256=file_sha256(args.prior))
+    if getattr(ds, 'spatial', False):
+        rec.update(prior_kind=str(np.asarray(ds.prior['kind'])), prior_sha256=file_sha256(args.prior))
     return rec
 
 
@@ -414,6 +432,10 @@ def check_mixture_methods(ds, methods):
     method of this script was defined for it)."""
     if getattr(ds, 'mixture', False) and set(methods) - set(MIXTURE_METHODS):
         raise ValueError(f'with a mixture prior only {MIXTURE_METHODS} are scored, got {list(methods)}')
+    if getattr(ds, 'spatial', False):
+        ok = ('L',) if ds.scenario is not None and has_pixels(ds.scenario) else MIXTURE_METHODS
+        if set(methods) - set(ok):
+            raise ValueError(f'with a spatial prior only {ok} are scored here, got {list(methods)}')
 
 
 def output_path(name):
@@ -450,6 +472,7 @@ def get_parser():
     ap.add_argument('--K', type=int, default=32); ap.add_argument('--pigdm_steps', type=int, default=50)
     ap.add_argument('--guidance', choices=['pigdm', 'dps'], default='pigdm')
     ap.add_argument('--b_kernel', default=None, help='B+ kernel file (fit_b_kernel.py); enables the method Bp')
+    ap.add_argument('--f_kernel', default=None, help='frequency kernel file (fit_frequency_kernel.py), for the method Bf (never a default method)')
     ap.add_argument('--save_draws', default=None, help="directory for B's raw guided draws (<name>.npz, float16)")
     ap.add_argument('--sensor_config', default=CONFIG_PATH)
     ap.add_argument('--batch_size', type=int, default=4); ap.add_argument('--num_workers', type=int, default=4)
