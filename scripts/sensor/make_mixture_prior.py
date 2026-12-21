@@ -40,12 +40,15 @@ def get_parser():
     return ap
 
 
-def build(components):
-    """The mixture dict from the two single-prior dicts (flowers first); their R and s must agree."""
-    a, b = components
-    if not np.array_equal(a['R'], b['R']) or float(a['s']) != float(b['s']):
-        raise ValueError('the component priors were fitted with different R or s')
-    mix = dict(kind=np.array(KIND), log_pi=np.log(np.array(WEIGHTS, np.float64)), names=np.array(NAMES),
+def build(components, names=NAMES, weights=WEIGHTS):
+    """The mixture dict from the single-prior dicts, in the order of `names` (default: flowers, HSI-Drive); their R and s must agree."""
+    if not len(components) == len(names) == len(weights):
+        raise ValueError(f'{len(components)} components, {len(names)} names, {len(weights)} weights')
+    a = components[0]
+    for b in components[1:]:
+        if not np.array_equal(a['R'], b['R']) or float(a['s']) != float(b['s']):
+            raise ValueError('the component priors were fitted with different R or s')
+    mix = dict(kind=np.array(KIND), log_pi=np.log(np.array(weights, np.float64)), names=np.array(names),
                s=np.float64(a['s']), R=np.asarray(a['R'], np.float64))
     for k, p in enumerate(components):
         mix[f'mu_{k}'] = np.asarray(p['mu'], np.float64)

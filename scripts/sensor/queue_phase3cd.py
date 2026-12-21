@@ -94,11 +94,33 @@ def list_jobs(todo):
         print(j['name'], 'done' if os.path.exists(j['out']) else 'ready' if all(map(os.path.exists, j['needs'])) else 'waiting')
 
 
+def alive(pid_file, name):
+    """True if the process a training's pid file names still runs that training (its command line holds the run's name)."""
+    try:
+        with open(pid_file) as f:
+            pid = int(f.read())
+        with open(f'/proc/{pid}/cmdline', 'rb') as f:
+            return name.encode() in f.read()
+    except (OSError, ValueError):
+        return False
+
+
+def blocked(todo, dead):
+    """The jobs of todo that can never start: a missing input is the output of a failed job (dead: outputs) or of a blocked one."""
+    dead, out = set(dead), []
+    while True:
+        new = [j for j in todo if j not in out and any(n in dead and not os.path.exists(n) for n in j['needs'])]
+        if not new:
+            return out
+        out += new; dead |= {j['out'] for j in new}
+
+
 def run_queue(todo, gpus, log_dir, poll=60):
-    """Run the jobs whose output does not exist yet; returns the names of the failed ones."""
+    """Run the jobs whose output does not exist yet; returns the names of the failed ones. A failed training (train=True) is started
+    once more (it resumes from its last checkpoint); its pid file keeps a restarted queue from starting it while it is alive."""
     os.makedirs(log_dir, exist_ok=True)
     env = dict(os.environ, OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1', NUMEXPR_NUM_THREADS='1')
-    running, failed, todo = [], [], [j for j in todo if not os.path.exists(j['out'])]
+    running, failed, dead, todo = [], [], set(), [j for j in todo if not os.path.exists(j['out'])]
     say = lambda m: print(time.strftime('%m-%d %H:%M:%S'), m, flush=True)
     while todo or running:
         for j in list(running):
@@ -106,10 +128,18 @@ def run_queue(todo, gpus, log_dir, poll=60):
                 running.remove(j)
                 ok = j['proc'].returncode == 0 and os.path.exists(j['out'])
                 say(f"{'finished' if ok else 'FAILED'} {j['name']} (exit {j['proc'].returncode})")
-                if not ok:
-                    failed.append(j['name'])
+                if not ok and j.get('train') and j['tries'] < 2:
+                    todo.insert(0, j); say(f"{j['name']} will be started once more")
+                elif not ok:
+                    failed.append(j['name']); dead.add(j['out'])
         for j in list(todo):
+            if os.path.exists(j['out']):         # made meanwhile, e.g. by a training an earlier queue had started
+                todo.remove(j); say(f"{j['name']} is already done")
+                continue
             if not all(map(os.path.exists, j['needs'])):
+                continue
+            pid_file = os.path.join(os.path.dirname(j['out']), 'pid') if j.get('train') else None
+            if pid_file and alive(pid_file, os.path.basename(os.path.dirname(j['out']))):
                 continue
             g = None
             if j.get('gpu', True):
@@ -117,12 +147,18 @@ def run_queue(todo, gpus, log_dir, poll=60):
                 if g is None:
                     continue
             cmd = [sys.executable] + j['cmd'](g) + ([] if g is None else ['--device', f'cuda:{g}'])
-            log = open(os.path.join(log_dir, j['name'] + '.log'), 'w')
-            j.update(g=g, proc=subprocess.Popen(cmd, cwd=REPO, env=env, stdout=log, stderr=subprocess.STDOUT))
+            log = open(os.path.join(log_dir, j['name'] + '.log'), 'a')
+            j.update(g=g, tries=j.get('tries', 0) + 1, proc=subprocess.Popen(cmd, cwd=REPO, env=env, stdout=log, stderr=subprocess.STDOUT))
+            if pid_file:
+                os.makedirs(os.path.dirname(pid_file), exist_ok=True)
+                with open(pid_file, 'w') as f:
+                    f.write(str(j['proc'].pid))
             todo.remove(j); running.append(j); say(f"started {j['name']} on {'the CPU' if g is None else f'GPU {g}'} (pid {j['proc'].pid})")
         if not running and failed and not any(all(map(os.path.exists, j['needs'])) for j in todo) and \
                 all(any(not os.path.exists(n) and RUNS not in n for n in j['needs']) for j in todo):
             break                                # what is left waits for a failed job
+        if not running and todo and len(blocked(todo, dead)) == len(todo):
+            break                                # the same when the failed job was one of this queue's own trainings
         time.sleep(poll)
     say(f"queue ended; failed: {failed or 'none'}; not run: {[j['name'] for j in todo] or 'none'}")
     return failed
