@@ -106,4 +106,18 @@ Part A: a few GPU minutes per record at most (no network). Part B: 4 trainings o
 
 ## 8. Rulings
 
-None.
+All five were made on 2026-12-21 after an independent review of the code and before any W record on a test cube, any snapshot record of section 3's kind
+and any validation of D_W existed. The review found no error in the code and no unfair advantage of W.
+
+1. **Networks with few seeds.** D_V has two seeds, so its seed part would have 1 df. On the calibration cubes W beats both seeds by 20-29 % and the rule of section 3 still says
+   "undecided". Where D_V is compared with W, its between-seed variance is therefore pooled, per setting, with that of the two regressors with six seeds on the
+   same HSI-Drive cubes (D_M, D_X): 11 df. D_W gets a **third seed (44)** on both datasets, and its variance is pooled over the two datasets: 4 df, in the pilot, the gate and part B.
+   Reported next to it: the interval with D_V's own variance, and every seed alone against W.
+2. **Single runs of D.** D_F's seed SD is 0.02 at 60 dB, 0.12 at 40 and 30 dB and 0.17 at 20 dB, so one run says little. Snapshot mode is scored with D_F's six seeds (30 new records, no
+   training). The changed-sensor records stay as they are. Their single D run gets D_F's between-seed variance at the same SNR on the unchanged sensor (5 df). B+ has one run
+   everywhere; its verdicts are for that run.
+3. **Correction of section 2.** For flowers the 3,000 files are not the draw of `linear_prior_R1.npz` (that fit had set 300 files aside); 979 files are shared. Refitting on the
+   other draw changes W's calibration error by at most 0.4 %. The prior is not rebuilt.
+4. **Pinned priors.** sha256 of the scored priors: flower `49da13938a29...`, drive `8d59fd5fdaed...`; their configs are committed with this ruling.
+5. **Reported in addition:** flowers split into P022, the only test folder that also holds training patches (6 of 50 test cubes), and the rest. B+ is a mean of 32 draws (20 in
+   the changed-sensor and pixel records), which raises its RMSE by an estimated 1-3 % over an exact mean.

@@ -26,7 +26,7 @@ from model.residual_wrapper import build_residual_model, compose, regress_forwar
 from scripts.paired_stats import source_image  # noqa: E402
 from scripts.sensor import queue_phase3cd as Q  # noqa: E402
 from scripts.sensor import spatial_records as N  # noqa: E402
-from scripts.sensor.compare_spatial_baseline import MEAN, SPEC, contrast, geo, over_settings, winner  # noqa: E402
+from scripts.sensor.compare_spatial_baseline import MEAN, SPEC, contrast, geo, over_settings, seed_variance, winner  # noqa: E402
 from scripts.sensor.compare_two_domains import SETTINGS  # noqa: E402
 
 OUT = os.path.join(SENSOR_DIR, 'diag__w1_pilot.json')
@@ -107,6 +107,7 @@ def main(argv=None):
     if os.path.exists(a.out):
         raise FileExistsError(f'{a.out} exists; the pilot is judged once')
     device, res = torch.device(a.device), dict(against_W={}, D_W_over_D={}, Bf_over_Bp={}, geometric_mean_rmse={}, per_cube={})
+    done = {}
     for dom in ('F', 'V'):
         T, files, z20 = {}, None, dict(np.load(N.kernel_file(dom, 'device1', 20, 'draws')))
         Sp, _ = load_kernel(os.path.join(SENSOR_DIR, PIXEL_KERNEL[dom]))
@@ -126,14 +127,17 @@ def main(argv=None):
             T[(dev, snr)] = {k: [np.log(r) for r in v] for k, v in t.items()}
             print(dom, dev, snr, {k: round(geo(v), 3) for k, v in T[(dev, snr)].items()}, flush=True)
         S = {k: over_settings(lambda d, q, k=k: T[(d, q)][k]) for k in T[SETTINGS[0]]}
+        done[dom] = S, files
+        res['per_cube'][dom] = dict(files=files, log_rmse={f'{k}_{d}_{q}': [r.tolist() for r in T[(d, q)][k]] for d, q in SETTINGS for k in T[(d, q)]})
+    for dom, (S, files) in done.items():
         for key in S['W']:
+            vw = seed_variance(done['F'][0]['D_W'][key], done['V'][0]['D_W'][key])       # ruling 1: D_W's seed variance over both datasets
             for k in ('D', 'Bp', 'D_W', 'Bf', 'Bf_20dB_kernel'):
-                e = contrast(S[k][key], S['W'][key], files)
+                e = contrast(S[k][key], S['W'][key], files, var_a=vw if k == 'D_W' else None)
                 res['against_W'][f'{dom}_{k}_{key}'] = dict(e, verdict=winner(e, k, 'W'))
-            res['D_W_over_D'][f'{dom}_{key}'] = contrast(S['D_W'][key], S['D'][key], files)
+            res['D_W_over_D'][f'{dom}_{key}'] = contrast(S['D_W'][key], S['D'][key], files, var_a=vw)
             res['Bf_over_Bp'][f'{dom}_{key}'] = contrast(S['Bf'][key], S['Bp'][key], files)
             res['geometric_mean_rmse'][f'{dom}_{key}'] = {k: geo(v[key]) for k, v in S.items()}
-        res['per_cube'][dom] = dict(files=files, log_rmse={f'{k}_{d}_{q}': [r.tolist() for r in T[(d, q)][k]] for d, q in SETTINGS for k in T[(d, q)]})
     res.update(gate=gate(res), runs=dict(D=D_RUNS, D_W={d: [N.dw_run(d, s) for s in N.DW_SEEDS] for d in N.DOMS}), spec=SPEC, git_head=git_head(),
                created=time.strftime('%Y-%m-%dT%H:%M:%S'))
     with open(a.out + '.tmp', 'w') as f:

@@ -25,6 +25,7 @@ from scripts.sensor.compare_oral_domain import t_interval  # noqa: E402
 from scripts.sensor.compare_seed_repeat import seed_name as seed_name_p3s  # noqa: E402
 from scripts.sensor.compare_trained_regressor import rmse_by_file  # noqa: E402
 from scripts.sensor.compare_two_domains import SETTINGS, SNRS, record_names  # noqa: E402
+from scripts.sensor.scenarios_3b import SCENARIOS  # noqa: E402
 
 D_SEEDS = dict(F=(42, 43, 44, 45, 46, 47), V=(42, 43))
 J_SEEDS = (42, 43, 44, 45, 46, 47)
@@ -67,12 +68,25 @@ class Book:
         return np.array([d[f] for f in self.files[dom]], np.float64)
 
 
-def contrast(a, b, files):
-    """log(a / b) with a, b lists of runs (arrays per cube), given as ratio > 1 when b is more accurate. Several runs on one side only:
-    their variation counts; on both sides the runs are taken as unpaired."""
+def seed_variance(*groups):
+    """(s^2, df): the variance between the runs' cube means, pooled over the groups of runs (each a list of arrays), df-weighted."""
+    g = [[float(np.mean(x)) for x in runs] for runs in groups if len(runs) > 1]
+    df = sum(len(v) - 1 for v in g)
+    return float(sum((len(v) - 1) * np.var(v, ddof=1) for v in g) / df), df
+
+
+def contrast(a, b, files, var_a=None, var_b=None):
+    """log(a / b) with a, b lists of runs (arrays per cube), given as ratio > 1 when b is more accurate. The variation between the runs of
+    a side counts, the sides being unpaired; var_a / var_b = (s^2, df) replaces a side's own estimate (rulings 1 and 2), also for
+    a single run."""
     a, b = [np.asarray(x) for x in a], [np.asarray(x) for x in b]
     se, G = cluster_se(np.mean(a, axis=0) - np.mean(b, axis=0), files)
-    runs = [(float(np.var([x.mean() for x in s], ddof=1)) / len(s), len(s) - 1) for s in (a, b) if len(s) > 1]
+    runs = []
+    for s, v in ((a, var_a), (b, var_b)):
+        if v is None and len(s) > 1:
+            v = seed_variance(s)
+        if v is not None:
+            runs.append((v[0] / len(s), v[1]))
     e = t_interval(float(np.mean(a) - np.mean(b)), se, G, runs)
     return dict(e, runs=[len(a), len(b)], wins_of_b=int(np.sum(np.mean(a, axis=0) > np.mean(b, axis=0))), n=len(files))
 
@@ -95,11 +109,12 @@ def geo(runs):
 
 def part_a(load, files):
     B = Book(load, files)
-    res = dict(specialists={}, joint={}, snapshot={}, changed_sensor={}, pixel_patterns={}, wrong_prior={}, uncertainty={}, geometric_mean_rmse={})
+    res = dict(specialists={}, joint={}, snapshot={}, changed_sensor={}, pixel_patterns={}, wrong_prior={}, uncertainty={}, geometric_mean_rmse={}, by_seed={}, by_folder={})
+    spread = {}
 
-    def put(group, key, w, others, dom, spread=None):
+    def put(group, key, w, others, dom, spread={}):
         for name, runs in others.items():
-            e = contrast(runs, w, files[dom])
+            e = contrast(runs, w, files[dom], var_a=spread.get(name))
             res[group][f'{name}_over_W_{key}'] = dict(e, verdict=winner(e, name, 'W'))
         res['geometric_mean_rmse'][f'{group}_{key}'] = {k: geo(v) for k, v in dict(others, W=w).items()}
     for dom in ('F', 'V'):
@@ -118,7 +133,15 @@ def part_a(load, files):
             return [np.where(own, W[f'{d}_{q}'][0], X[f'{d}_{q}'][0])]
         WM = over_settings(pick)
         for key in W:
-            put('specialists', f'{dom}_{key}', W[key], dict(D=D[key], Bp=P[key]), dom)
+            v = seed_variance(D[key], J['M'][key], J['X'][key]) if dom == 'V' else None      # ruling 1: D_V has two seeds
+            put('specialists', f'{dom}_{key}', W[key], dict(D=D[key], Bp=P[key]), dom, dict(D=v))
+            own = contrast(D[key], W[key], files[dom])
+            res['by_seed'][f'{dom}_{key}'] = dict(own_seed_variance=[own['ratio_lo'], own['ratio_hi']], per_seed={
+                str(s): [contrast([x], W[key], files[dom])[q] for q in ('ratio', 'ratio_lo', 'ratio_hi')] for s, x in zip(D_SEEDS[dom], D[key])})
+            if dom == 'F':                       # P022 is the one test folder that also holds training patches
+                seen = np.array(['/P022/' in f for f in files['F']]); d = np.mean(D[key], axis=0) - W[key][0]
+                res['by_folder'][key] = {n: dict(n=int(m.sum()), D_over_W=float(np.exp(d[m].mean()))) for n, m in (('P022', seen), ('others', ~seen)) if m.any()}
+            spread[(dom, key)] = seed_variance(D[key])
             put('joint', f'{dom}_{key}', WM[key], dict(D_M=J['M'][key], D_X=J['X'][key], Bp_M=PM[key]), dom)
             res['wrong_prior'][f'{dom}_{key}'] = geo(X[key]) / geo(W[key])
         for d, q in SETTINGS:
@@ -130,9 +153,11 @@ def part_a(load, files):
     for d, q in N.SNAPSHOTS:
         base = f'e3_device1_snapshot_{q}' if d == 'device1' else f'e4_device2_snapshot_{q}'
         st = ('snapshot', d, q)
-        put('snapshot', f'{d}_{q}', [B.log(N.w_snapshot(d, q), 'L', 'F', st)], dict(D=[B.log(base + '_main', 'D', 'F', st)], Bp=[B.log(base + '_Bp', 'Bp', 'F', st)]), 'F')
-    for n in N.CLOSED:
-        put('changed_sensor', n, [B.log(N.w_scenario(n), 'L', 'F', n)], dict(D=[B.log(f'g_{n}_main', 'D', 'F', n)], Bp=[B.log(f'g_{n}_B', 'Bp', 'F', n)]), 'F')
+        put('snapshot', f'{d}_{q}', [B.log(N.w_snapshot(d, q), 'L', 'F', st)], dict(D=[B.log(N.d_snapshot(s, d, q), 'D', 'F', st) for s in N.DF_SEEDS], Bp=[B.log(base + '_Bp', 'Bp', 'F', st)]), 'F')
+    for n in N.CLOSED:                           # D's one run gets D_F's seed variance at the same SNR on the unchanged sensor (ruling 2)
+        snr = int(SCENARIOS[n]['snr_db'])
+        put('changed_sensor', n, [B.log(N.w_scenario(n), 'L', 'F', n)], dict(D=[B.log(f'g_{n}_main', 'D', 'F', n)], Bp=[B.log(f'g_{n}_B', 'Bp', 'F', n)]), 'F',
+            dict(D=spread[('F', f'device1_{snr}')]))
     for n in N.PIXELS:
         o = dict(Bp=[B.log(f'g_{n}_B', 'Bp', 'F', n)], L_interp=[B.log(f'g_{n}_interp', 'L_interp_plain', 'F', n)])
         if n.startswith('stride'):
@@ -154,23 +179,29 @@ def part_a(load, files):
 
 def part_b(load, files):
     B = Book(load, files)
-    res = dict(against_W={}, against_original={}, Bf_over_DW={}, geometric_mean_rmse={}, uncertainty={})
+    res = dict(against_W={}, against_original={}, Bf_over_DW={}, geometric_mean_rmse={}, uncertainty={}, by_seed={})
+    T = {}
     for dom in ('F', 'V'):
-        W = over_settings(lambda d, q: [B.log(N.w_name(dom, dom, d, q), 'L', dom, (d, q))])
-        D = over_settings(lambda d, q: [B.log(d_record(dom, d, q, s), 'D', dom, (d, q)) for s in D_SEEDS[dom]])
-        P = over_settings(lambda d, q: [B.log(record_names(dom, dom, d, q)[1], 'Bp', dom, (d, q))])
-        DW = over_settings(lambda d, q: [B.log(N.dw_name(dom, s, d, q), 'D', dom, (d, q)) for s in N.DW_SEEDS])
-        BF = over_settings(lambda d, q: [B.log(N.bf_name(dom, d, q), 'Bf', dom, (d, q))])
-        for key in W:
-            k = f'{dom}_{key}'
-            for name, runs, old, orig in (('D_W', DW, 'D', D), ('Bf', BF, 'Bp', P)):
-                e = contrast(runs[key], W[key], files[dom])
+        J = lambda n: over_settings(lambda d, q: [B.log(CFS.seed_name(n, dom, d, q, s), 'D', dom, (d, q)) for s in J_SEEDS])
+        T[dom] = dict(W=over_settings(lambda d, q: [B.log(N.w_name(dom, dom, d, q), 'L', dom, (d, q))]),
+                      D=over_settings(lambda d, q: [B.log(d_record(dom, d, q, s), 'D', dom, (d, q)) for s in D_SEEDS[dom]]),
+                      Bp=over_settings(lambda d, q: [B.log(record_names(dom, dom, d, q)[1], 'Bp', dom, (d, q))]),
+                      D_W=over_settings(lambda d, q: [B.log(N.dw_name(dom, s, d, q), 'D', dom, (d, q)) for s in N.DW_SEEDS]),
+                      Bf=over_settings(lambda d, q: [B.log(N.bf_name(dom, d, q), 'Bf', dom, (d, q))]), M=J('M'), X=J('X'))
+    for dom in ('F', 'V'):
+        t = T[dom]
+        for key in t['W']:
+            k, vw = f'{dom}_{key}', seed_variance(T['F']['D_W'][key], T['V']['D_W'][key])                # ruling 1
+            vd = seed_variance(t['D'][key], t['M'][key], t['X'][key]) if dom == 'V' else None
+            for name, old, va, vb in (('D_W', 'D', vw, vd), ('Bf', 'Bp', None, None)):
+                e = contrast(t[name][key], t['W'][key], files[dom], var_a=va)
                 res['against_W'][f'{name}_over_W_{k}'] = dict(e, verdict=winner(e, name, 'W'))
-                e = contrast(runs[key], orig[key], files[dom])
+                e = contrast(t[name][key], t[old][key], files[dom], var_a=va, var_b=vb)
                 res['against_original'][f'{name}_over_{old}_{k}'] = dict(e, verdict=winner(e, name, old))
-            e = contrast(BF[key], DW[key], files[dom])
+            e = contrast(t['Bf'][key], t['D_W'][key], files[dom], var_b=vw)
             res['Bf_over_DW'][k] = dict(e, verdict=winner(e, 'diffusion', 'regression'))
-            res['geometric_mean_rmse'][k] = dict(W=geo(W[key]), D=geo(D[key]), Bp=geo(P[key]), D_W=geo(DW[key]), Bf=geo(BF[key]))
+            res['by_seed'][k] = {str(s): float(np.exp(np.mean(x - t['W'][key][0]))) for s, x in zip(N.DW_SEEDS, t['D_W'][key])}
+            res['geometric_mean_rmse'][k] = {n: geo(t[n][key]) for n in ('W', 'D', 'Bp', 'D_W', 'Bf')}
         for d, q in SETTINGS:
             res['uncertainty'][f'{dom}_{d}_{q}'] = {n: {m: float(B.col(r, meth, m, dom, (d, q)).mean()) for m in ('crps', 'cov90')}
                                                    for n, r, meth in (('W', N.w_name(dom, dom, d, q), 'L'), ('Bf', N.bf_name(dom, d, q), 'Bf'))}

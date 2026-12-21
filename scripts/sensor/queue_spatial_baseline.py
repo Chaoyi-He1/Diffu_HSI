@@ -15,6 +15,7 @@ from scripts.sensor import spatial_records as N  # noqa: E402
 from scripts.sensor.compare_spatial_baseline import REPORTS  # noqa: E402
 from scripts.sensor.compare_two_domains import SETTINGS  # noqa: E402
 from scripts.sensor.queue_mixture_prior import args_check_job  # noqa: E402
+from scripts.sensor.queue_oral_domain import earlier_d_run  # noqa: E402
 
 EV = 'scripts/sensor/sd_eval.py'
 REF = dict(F='regress_fam_l1_flower_rerun_b64', V='regress_fam_l1_drive_b64')      # D_F's rerun on this machine, D_V
@@ -44,6 +45,11 @@ def jobs(parts=('a', 'b')):
                 w(N.w_name(prior, dom, dev, snr), prior, dom, ['--sensor_device', dev, '--snr_db', str(snr)])
     for dev, snr in N.SNAPSHOTS:
         w(N.w_snapshot(dev, snr), 'F', 'F', ['--sensor_device', dev, '--snr_db', str(snr), '--mode', 'snapshot'])
+        for s in N.DF_SEEDS:                     # ruling 2: the regressor's six seeds in snapshot mode
+            n, r = N.d_snapshot(s, dev, snr), earlier_d_run('F', s)
+            A.append(dict(name=n, needs=[done(r)], out=Q.rec(n), cmd=lambda g, n=n, r=r, dev=dev, snr=snr: [
+                EV, '--name', n, *pair(N.LINEAR['F']), *cubes('F'), '--sensor_device', dev, '--snr_db', str(snr), '--mode', 'snapshot', '--methods', 'L', 'D',
+                '--regress', Q.ckpt(r, Q.best(r))]))
     for n in N.CLOSED + N.PIXELS:
         w(N.w_scenario(n), 'F', 'F', ['--scenario', n])
     A.append(dict(name='report_a', needs=[j['out'] for j in A], gpu=False, out=os.path.join(SENSOR_DIR, REPORTS['a']),

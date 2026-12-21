@@ -10,7 +10,8 @@ SNAPSHOTS = (('device1', 60), ('device1', 40), ('device1', 30), ('device1', 20),
 CLOSED = ('blend_025', 'blend_050', 'blend_075', 'shift_1', 'shift_2', 'shift_4', 'gain_02', 'gain_05', 'states_15_40', 'states_10_40', 'states_5_40',
           'states_15_20', 'states_10_20', 'states_5_20')
 PIXELS = ('dead_50', 'dead_90', 'stride_4_60', 'stride_8_60', 'stride_4_30')
-DW_SEEDS = (42, 43)
+DW_SEEDS = (42, 43, 44)                          # ruling 1
+DF_SEEDS = (42, 43, 44, 45, 46, 47)
 UNCOND = dict(F='uncond_x0_b64', V='uncond_x0_drive_b64')
 LISTS = dict(F=None, V=os.path.join(SENSOR_DIR, 'lists_drive.json'))
 LINEAR = dict(F=(os.path.join(SENSOR_DIR, 'config.json'), PRIOR),
@@ -29,6 +30,11 @@ def w_name(prior, dom, dev, snr):
 
 def w_snapshot(dev, snr):
     return f'w_F_on_F_{dev}_snapshot_{snr}'
+
+
+def d_snapshot(seed, dev, snr):
+    """D_F's six seeds in snapshot mode (ruling 2)."""
+    return f'w_DF_s{seed}_on_F_{dev}_snapshot_{snr}'
 
 
 def w_scenario(name):

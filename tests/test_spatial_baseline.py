@@ -181,6 +181,7 @@ def test_part_a_names_the_winner():
     base = lambda name, m: dict(L=1.0 if name.startswith('w_') else 5.0, D=1.5, Bp=1.3, DT=0.8, Li=2.0).get(m, 1.0) * (4.0 if re.match(r'w_(F_on_V|V_on_F)', name) else 1.0)
     r, _ = CS.part_a(_records(base), FILES)
     assert r['main'] == dict(D_F='W', Bp_F='W', D_V='W', Bp_V='W')
+    assert len(r['by_seed'][f'V_{CS.MEAN}']['per_seed']) == 2 and r['by_folder'][CS.MEAN]['others']['n'] == 48
     e = r['specialists'][f'D_over_W_F_{CS.MEAN}']
     assert e['ratio'] == pytest.approx(1.5, rel=0.02) and e['runs'] == [6, 1] and e['wins_of_b'] == 48
     assert r['pixel_patterns']['DT_over_W_stride_4_30']['verdict'] == 'DT' and r['pixel_patterns']['L_interp_over_W_dead_50']['ratio'] == pytest.approx(2, rel=0.02)
@@ -193,13 +194,27 @@ def test_part_a_names_the_winner():
 
 
 def test_part_b_and_seed_variation():
-    base = lambda name, m: 0.9 * (1.1 if '_s43_' in name else 1 / 1.1) if name.startswith('w1_DW') and m == 'D' else dict(L=1.0, Bf=1.2, D=1.5, Bp=1.3).get(m, 1.0)
+    base = lambda name, m: 0.9 * (1.1 if '_s43_' in name else 1 / 1.1 if '_s42_' in name else 1.0) if name.startswith('w1_DW') and m == 'D' else dict(L=1.0, Bf=1.2, D=1.5, Bp=1.3).get(m, 1.0)
     r, _ = CS.part_b(_records(base), FILES)
-    assert r['main'] == dict(D_W_F='undecided', Bf_F='W', D_W_V='undecided', Bf_V='W')          # 10 % better on average, but the two seeds differ by 21 %
+    assert r['main'] == dict(D_W_F='undecided', Bf_F='W', D_W_V='undecided', Bf_V='W')          # 10 % better on average, but the seeds differ by 21 %
+    assert sorted(r['by_seed'][f'F_{CS.MEAN}']) == ['42', '43', '44'] and r['by_seed'][f'F_{CS.MEAN}']['43'] == pytest.approx(0.99, rel=0.02)
     assert r['against_original'][f'Bf_over_Bp_F_{CS.MEAN}']['verdict'] == 'Bf' and r['Bf_over_DW']['F_device1_30']['ratio'] == pytest.approx(1.2 / 0.9, rel=0.02)
     e = CS.contrast([np.full(8, 0.1)], [np.zeros(8)], FILES['F'][:8])
     assert e['df'] == float('inf') or e['df'] >= 1
     assert CS.winner(dict(lo=0.1, hi=0.2), 'D', 'W') == 'W' and CS.winner(dict(lo=-0.2, hi=-0.1), 'D', 'W') == 'D' and CS.winner(dict(lo=-0.1, hi=0.1), 'D', 'W') == 'undecided'
+
+
+def test_a_pooled_seed_variance_decides_what_two_seeds_cannot():
+    f = FILES['V']; rng = np.random.default_rng(0); cube = lambda m: m + rng.normal(0, 0.05, 48)
+    d, w = [cube(0.26), cube(0.18)], [np.zeros(48)]                              # two seeds, both about 25 % worse than W
+    j = [[cube(x) for x in rng.normal(0, 0.05, 6)] for _ in range(2)]
+    own, v = CS.contrast(d, w, f), CS.seed_variance(d, *j)
+    pooled = CS.contrast(d, w, f, var_a=v)
+    assert v[1] == 11 and CS.winner(own, 'D', 'W') == 'undecided' and CS.winner(pooled, 'D', 'W') == 'W' and pooled['ratio'] == own['ratio']
+    s2, df = CS.seed_variance([np.full(3, 0.0), np.full(3, 0.2)], [np.full(3, x) for x in (0.0, 0.1, 0.2)])
+    assert df == 3 and s2 == pytest.approx((1 * 0.02 + 2 * 0.01) / 3)
+    one = CS.contrast(d[:1], w, f, var_a=(0.04, 5))                               # a single run can borrow a variance
+    assert one['se_run'] == pytest.approx(0.2) and CS.contrast(d[:1], w, f)['se_run'] == 0
 
 
 def test_gate_and_halves():
