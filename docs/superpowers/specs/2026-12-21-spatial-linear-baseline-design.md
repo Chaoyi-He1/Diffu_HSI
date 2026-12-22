@@ -106,8 +106,8 @@ Part A: a few GPU minutes per record at most (no network). Part B: 4 trainings o
 
 ## 8. Rulings
 
-All five were made on 2026-12-21 after an independent review of the code and before any W record on a test cube, any snapshot record of section 3's kind
-and any validation of D_W existed. The review found no error in the code and no unfair advantage of W.
+All five were made on 2026-12-21 after an independent review of the code and before any W record on a test cube or any of ruling 2's snapshot records
+existed. D_W was training; its monitoring losses were in the log and had not been looked at. (Corrected on 2026-12-22: 8407ae3 said here that no validation of D_W existed. The rulings are unchanged.) The review found no error in the code and no unfair advantage of W.
 
 1. **Networks with few seeds.** D_V has two seeds, so its seed part would have 1 df. On the calibration cubes W beats both seeds by 20-29 % and the rule of section 3 still says
    "undecided". Where D_V is compared with W, its between-seed variance is therefore pooled, per setting, with that of the two regressors with six seeds on the
