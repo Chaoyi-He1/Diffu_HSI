@@ -122,6 +122,8 @@ def get_parser():
     ap.add_argument('--random_sensor', action='store_true', default=argparse.SUPPRESS,
                     help='D_WR: read half of the sequential training items with a response matrix drawn around device 1 '
                          '(data_loader/random_sensor.py; --mode regress_fam with a spatial prior only)')
+    ap.add_argument('--sequential_only', action='store_true', default=argparse.SUPPRESS,
+                    help='spec 2026-12-22, ruling 14: the snapshot half of the training and monitoring readings becomes sequential (--mode regress_fam only)')
     ap.add_argument('--snr_gamma', type=float, default=5.0, help='min-SNR-gamma loss weighting, <= 0 = off (ignored by --mode regress / varhead)')
     ap.add_argument('--val_every', type=int, default=5, help='loss-only validation on the non-gate validation files every N epochs (0 = never)')
     ap.add_argument('--save_every', type=int, default=10); ap.add_argument('--keep_last', type=int, default=2)
@@ -196,7 +198,7 @@ def pixel_scenario_kwargs(args):
 
 def training_options(args):
     """The options of data_loader/random_sensor.py that are switched on, as HFDSensorSim's arguments."""
-    on = {k: True for k in ('augment_cubes', 'random_sensor') if getattr(args, k, False)}
+    on = {k: True for k in ('augment_cubes', 'random_sensor', 'sequential_only') if getattr(args, k, False)}
     return dict(on, symmetry=args.symmetry) if on.get('augment_cubes') and hasattr(args, 'symmetry') else on
 
 
@@ -208,7 +210,8 @@ def make_datasets(args):
         check_train_device(args, cfg)
         kw = pixel_scenario_kwargs(args)
         train = HFDSensorSim(args.data_root, 'train', cfg, device=args.sensor_device, prior_path=args.prior, **kw, **training_options(args))
-        val = HFDSensorSim(args.data_root, 'test', cfg, device=args.sensor_device, prior_path=args.prior, **kw)
+        val = HFDSensorSim(args.data_root, 'test', cfg, device=args.sensor_device, prior_path=args.prior, **kw,
+                           **({'sequential_only': True} if getattr(args, 'sequential_only', False) else {}))
         if getattr(args, 'file_lists', ''):      # Phase 3d: the lists name every training / monitoring file themselves
             check_prior_file(cfg, args.prior)
             lists, info = load_file_lists(args.file_lists, args.data_root, json.load(open(SUBSET))['files'])
@@ -441,11 +444,11 @@ def check_resume_scenario(ck, train_ds, path='<checkpoint>'):
     """Refuse to resume across --pixel_scenario settings, scale tables, file lists, --augment_cubes or --random_sensor (each absent on both
     sides for every other run)."""
     meta, extra = ck.get('meta') or {}, train_ds.checkpoint_extra() if hasattr(train_ds, 'checkpoint_extra') else {}
-    keys = ('centre', 'scenario_sha', 'train_snr_db', 's_table', 'file_lists', 'augment_cubes', 'random_sensor') + (('symmetry',) if extra.get('augment_cubes') else ())
+    keys = ('centre', 'scenario_sha', 'train_snr_db', 's_table', 'file_lists', 'augment_cubes', 'random_sensor', 'sequential_only') + (('symmetry',) if extra.get('augment_cubes') else ())
     bad = [k for k in keys if meta.get(k) != extra.get(k)]
     if bad:
         raise ValueError(f'checkpoint {path} does not match the current arguments: {bad} differ (another --pixel_scenario, --s_table, '
-                         f'--file_lists, --augment_cubes or --random_sensor)')
+                         f'--file_lists, --augment_cubes, --random_sensor or --sequential_only)')
 
 
 def restore_training_state(ck, model, optimizer, scheduler, dist_ctx):

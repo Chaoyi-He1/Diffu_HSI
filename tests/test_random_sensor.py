@@ -300,6 +300,25 @@ def test_only_the_regressor_takes_the_options(built):
         TR.check_mode_args(train_args(built, '--random_sensor', *px))
 
 
+def test_sequential_only(built, monkeypatch):
+    """The snapshot items become sequential ones at the same noise level; the others are bit for bit what they were; monitoring too."""
+    monkeypatch.setattr(TR, 'exclude_gate', lambda val, root: None); old, new = sim(built, augment_cubes=True), sim(built, augment_cubes=True, sequential_only=True); changed = 0
+    for e in range(3):
+        old.set_epoch(e); new.set_epoch(e)
+        for i in range(len(old)):
+            (m, snr), n = old.draw_setting(i), new.draw_setting(i); assert n == ('sequential', snr)
+            if i % 4 == 0:
+                a, b = old[i], new[i]; changed += m == 'snapshot'; assert same_bits(a, b) == (m == 'sequential') and b['snapshot'] == 0 and np.all(b['mask'] == 1) and np.array_equal(a['x'], b['x'])
+    assert changed > 3 and new.checkpoint_extra()['sequential_only'] is True and 'sequential_only' not in old.checkpoint_extra()
+    args = train_args(built, '--augment_cubes', '--random_sensor', '--sequential_only'); tr, val = TR.make_datasets(args); assert tr.sequential_only and tr.random_sensor and val.sequential_only and not val.random_sensor
+    assert 'sequential_only' not in vars(train_args(built)) and not TR.make_datasets(train_args(built))[1].sequential_only
+    with pytest.raises(ValueError, match='need --mode regress_fam'):
+        TR.check_mode_args(train_args(built, '--sequential_only', mode=('uncond_w3', 'x0', 'l2')))
+    ck = dict(meta=tr.checkpoint_extra())
+    with pytest.raises(ValueError, match='sequential_only'):
+        TR.check_resume_scenario(ck, sim(built, augment_cubes=True, random_sensor=True))
+
+
 def test_symmetry_of_a_run(built):
     aug, prior = '--augment_cubes', ('uncond_w3', 'x0', 'l2'); mirror = ('--symmetry', 'mirror')
     with pytest.raises(ValueError, match='--symmetry goes with'):

@@ -17,7 +17,8 @@ def test_every_network_of_section_4_is_made_and_nothing_else():
     want = {(d, *E.parse_group(g)) for d in 'FV' for g in E.groups_of(d, 'device1_60') if g != 'classical'}; assert len(want) == 35 and E.SEEDS == dict.fromkeys('FV', (42, 43, 44, 45, 46))
     for d, kind, seed in want:
         r = E.run_name(d, kind, seed); assert {f'train_{r}', f'args_{r}', f'epoch_{r}'} <= set(names) and (f'epoch_cm_{r}' in names) == (kind != 'B_W') and E.cube_mean_file(d, kind, seed) in outs
-    assert sum(n.startswith('train_') for n in names) == 35 and sum(n.startswith('part_') for n in names) == 25
+    probes = {'regress_fam_l1_flower_spatial_augseq_s42_b64', 'regress_fam_l1_drive_spatial_augseq_s42_b64', 'regress_fam_l1_flower_spatial_randseq_s42_b64'}
+    assert {n[6:] for n in names if n.startswith('train_')} == {E.run_name(*w) for w in want} | probes and names.index('train_regress_fam_l1_flower_spatial_randseq_s42_b64') < names.index('train_uncond_w3_flower_s43_b64') < names.index('train_regress_fam_l1_flower_spatial_aug_s42_b64') and sum(n.startswith('part_') for n in names) == 25
     made = {n for j in J for n in j['needs'] if n not in outs}; assert made == {f for d in 'FV' for f in W.N.spatial(d)}        # everything else is an output of the queue
 
 
@@ -40,6 +41,12 @@ def test_the_trainings_are_what_the_evaluation_asks_for(dom, kind, tmp_path):
     assert CA.differences(dict(vars(a), lr=1.0), ref, allow)
 
 
+def test_the_probes_differ_in_the_readings_only():
+    for d, k in (('F', 'D_WA'), ('V', 'D_WA'), ('F', 'D_WR')):
+        a, b = (vars(TR.get_parser().parse_args(W.training(d, k, 42, s)[1:])) for s in (False, True)); assert CA.differences(a, b, ()) == dict(sequential_only=dict(run=None, ref=True), save_dir=dict(run=a['save_dir'], ref=b['save_dir']))
+        assert TR.training_options(TR.get_parser().parse_args(W.training(d, k, 42, True)[1:]))['sequential_only'] is True
+
+
 def test_two_own_jobs_share_a_gpu_and_a_foreign_process_keeps_new_ones_away(tmp_path, monkeypatch):
     live, seen = {}, []; foreign = {3: [999]}
 
@@ -60,3 +67,9 @@ def test_two_own_jobs_share_a_gpu_and_a_foreign_process_keeps_new_ones_away(tmp_
     assert Q.run_queue(todo, [2, 3, 4], str(tmp_path / 'log'), poll=0, per_gpu=2) == [] and len(seen) == 9
     assert {g for g, _ in seen} == {2, 4} and max(len(p) for _, p in seen) == 2 and [g for g, _ in seen[:4]] == [2, 4, 2, 4]
     assert Q.free(2) and not Q.free(3) and Q.free(3, [999])
+    # a training that an earlier queue started and that is alive keeps its place, and its GPU stays usable
+    seen.clear(); (tmp_path / 'runA').mkdir(); (tmp_path / 'runA' / 'pid').write_text(str(os.getpid())); monkeypatch.setattr(Q, 'alive', lambda path, name: name == 'runA' and not os.path.exists(tmp_path / 'runA' / 'DONE'))
+    live[os.getpid()] = 2; foreign[4] = [998]; old = dict(name='A', needs=[], out=str(tmp_path / 'runA' / 'DONE'), train=True, cmd=lambda g: pytest.fail('started twice'))
+    todo = [old] + [dict(name=f'n{i}', needs=[], out=str(tmp_path / f'n{i}'), cmd=lambda g, i=i: [str(tmp_path / f'n{i}')]) for i in range(3)]; tick = iter(range(100))
+    monkeypatch.setattr(Q.time, 'sleep', lambda s: (tmp_path / 'runA' / 'DONE').write_text('') if next(tick) == 12 else None)
+    assert Q.run_queue(todo, [2, 3, 4], str(tmp_path / 'log'), poll=0, per_gpu=2) == [] and [g for g, _ in seen] == [2, 2, 2] and max(len(p) for _, p in seen) == 2

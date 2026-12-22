@@ -1,6 +1,6 @@
 """The trainings of section 4 of the Wiener-centred diffusion spec (2026-12-22, ruling 13): every method with the seeds of eval_wiener_diffusion.SEEDS on both datasets, D_WR on flowers. For every run also
 the check of its arguments, its epoch on the clean monitoring cubes and, for a regressor, the epoch together with its cube-mean part; and the cube-mean parts of the new seeds. No calibration or test cube is
-read. What follows (freeze, evaluation, report) is started by hand. Run it from a frozen export.
+read. What follows (freeze, evaluation, report) is started by hand. Run it from a frozen export. PROBES (ruling 14): D_WA and D_WR of seed 42 trained on sequential readings only.
 
     nohup python scripts/sensor/queue_wiener_diffusion.py --gpus 2 3 4 5 6 --per_gpu 3 --log_dir <dir> &
 """
@@ -30,8 +30,14 @@ def options(dom, kind):
     return (['--augment_cubes', *turns] if aug else []) + (['--random_sensor'] if rand else []), N.dw_run(dom, 42), FREE + (('augment_cubes', 'symmetry') if aug else ()) + (('random_sensor',) if rand else ())
 
 
-def training(dom, kind, seed):
-    r = E.run_name(dom, kind, seed); more, _, _ = options(dom, kind); s = list(SCHEDULE)
+def run_of(dom, kind, seed, seq=False):
+    """The run's name; seq: the probe of ruling 14, the same regressor trained on sequential readings only."""
+    r = E.run_name(dom, kind, seed)
+    return r.replace(f'_s{seed}_', f'seq_s{seed}_') if seq else r
+
+
+def training(dom, kind, seed, seq=False):
+    r = run_of(dom, kind, seed, seq); more, _, _ = options(dom, kind); more = [*more, *(['--sequential_only'] if seq else [])]; s = list(SCHEDULE)
     for k, v in zip(('--mode', '--prediction_type', '--loss_type'), LOSS['B_W' if kind == 'B_W' else 'D']):
         s[s.index(k) + 1] = v
     s[s.index('--max_hours') + 1] = '48'                       # several share a GPU
@@ -40,12 +46,13 @@ def training(dom, kind, seed):
 
 def jobs():
     J, parts = [], {}
-    for seed in E.SEEDS['F']:                                  # seed by seed, the new methods first: a mistake in one shows early
-        for dom, kind in (('F', 'D_WR'), ('F', 'D_WA'), ('V', 'D_WA'), ('F', 'B_W'), ('V', 'B_W'), ('F', 'D_W'), ('V', 'D_W')):
-            if seed not in E.SEEDS[dom]:
-                continue
-            r = E.run_name(dom, kind, seed); done = os.path.join(Q.run(r), 'DONE'); _, ref, allow = options(dom, kind); part = E.cube_mean_file(dom, kind, seed)
-            J.append(dict(name=f'train_{r}', needs=list(N.spatial(dom)), out=done, train=True, cmd=lambda g, a=(dom, kind, seed): training(*a)))
+    new, old = (('F', 'D_WR'), ('F', 'D_WA'), ('V', 'D_WA')), (('F', 'B_W'), ('V', 'B_W'), ('F', 'D_W'), ('V', 'D_W'))
+    # the probes first, their result may change what is run of the methods they stand for, so those come last
+    for group, seq in ((new, True), (old, False), (new, False)):
+        for dom, kind, seed in [(d, k, s) for s in E.SEEDS['F'] for d, k in group if s in E.SEEDS[d] and (s == 42 or not seq)]:
+            r = run_of(dom, kind, seed, seq); done = os.path.join(Q.run(r), 'DONE'); _, ref, allow = options(dom, kind); part = E.cube_mean_file(dom, kind, seed)
+            allow = allow + (('sequential_only',) if seq else ())
+            J.append(dict(name=f'train_{r}', needs=list(N.spatial(dom)), out=done, train=True, cmd=lambda g, a=(dom, kind, seed, seq): training(*a)))
             check = args_check_job(r, ref, allow); J.append(check); sel = ['scripts/sensor/select_epoch_clean.py', '--dom', dom, '--runs', r]
             J.append(dict(name=f'epoch_{r}', needs=[done, check['out']], out=epoch_file(r), cmd=lambda g, sel=sel: sel))
             if kind != 'B_W':

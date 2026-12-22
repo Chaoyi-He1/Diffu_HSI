@@ -102,7 +102,8 @@ def regressor_loss(meta, dom, files, device, data_root, part=None):
     """f(net) -> mean loss over the cubes and DRAWS fixed readings each. part: a CubeMeanRegressor; the loss is then that of the estimate with the part's
     cube mean, on the sequential readings."""
     cfg, prior = N.spatial(dom); random = bool(meta.get('random_sensor'))
-    ds = HFDSensorSim(data_root, 'train' if random else 'test', load_config(cfg), device=meta['sensor_device'], prior_path=prior, random_sensor=random)
+    ds = HFDSensorSim(data_root, 'train' if random else 'test', load_config(cfg), device=meta['sensor_device'], prior_path=prior, random_sensor=random,
+                      sequential_only=bool(meta.get('sequential_only')))
     if ds.config_sha != meta['sensor_config_sha']:
         raise ValueError('the run was trained with another sensor config')
     ds.img_list = [os.path.normpath(os.path.join(data_root, f)) for f in files]; batches = []

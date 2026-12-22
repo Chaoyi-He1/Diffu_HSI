@@ -52,7 +52,7 @@ class HFDSensorSim(torch.utils.data.Dataset):
     def __init__(self, data_root, split, config, device='device1', setting=None, prior_path=PRIOR,
                  eval_ratio=0.1, type='Flower', R_override=None, scenario=None, scenario_consts=None,
                  centre='mmse', s_table=None, augment_cubes=False, random_sensor=False,
-                 symmetry='square'):
+                 symmetry='square', sequential_only=False):
         need = ('seed', 's_floor01', 'snr_floor_db', 'P_y', 'family')
         missing = [k for k in need if k not in config]
         if not missing:
@@ -116,6 +116,7 @@ class HFDSensorSim(torch.utils.data.Dataset):
         self.R_sha256 = self.sensor['sha256'] if R_override is None else \
             hashlib.sha256(np.ascontiguousarray(R_override, dtype=np.float64).tobytes()).hexdigest()
         self.partner = load_sensor(RULE['partner'], data_root) if self.random_sensor else None
+        self.sequential_only = bool(sequential_only)       # the family's snapshot half is read sequentially too; the noise levels are unchanged
         self.state_indices = None                # Phase 3b: the columns of the 30-state R a scenario keeps
         if scenario is not None:
             if scenario.get('states') is not None:
@@ -156,7 +157,7 @@ class HFDSensorSim(torch.utils.data.Dataset):
             return self.setting['mode'], float(self.setting['snr_db'])
         c, f = self.config, self.config['family']
         rng = np.random.default_rng([c['seed'], self.epoch, self.file_key(idx)])
-        mode = 'snapshot' if rng.random() < f['p_snapshot'] else 'sequential'
+        mode = 'snapshot' if rng.random() < f['p_snapshot'] and not self.sequential_only else 'sequential'
         if rng.random() < f['p_floor']:
             snr = float(c['snr_floor_db'])
         else:
@@ -253,6 +254,8 @@ class HFDSensorSim(torch.utils.data.Dataset):
                 extra['symmetry'] = self.symmetry
         if self.random_sensor:
             extra['random_sensor'] = dict(RULE, partner_sha256=self.partner['sha256'])
+        if self.sequential_only:
+            extra['sequential_only'] = True
         return extra
 
 

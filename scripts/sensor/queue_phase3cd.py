@@ -84,10 +84,16 @@ def jobs():
     return J
 
 
+def pids_on(gpu):
+    """The compute processes on the GPU, None if it cannot be asked."""
+    out = subprocess.run(['nvidia-smi', '--query-compute-apps=pid', '--format=csv,noheader', f'--id={gpu}'], capture_output=True, text=True)
+    return {int(p) for p in out.stdout.split()} if out.returncode == 0 else None
+
+
 def free(gpu, mine=()):
     """No compute process on the GPU except those with a pid in `mine`."""
-    out = subprocess.run(['nvidia-smi', '--query-compute-apps=pid', '--format=csv,noheader', f'--id={gpu}'], capture_output=True, text=True)
-    return out.returncode == 0 and {int(p) for p in out.stdout.split()} <= set(mine)
+    p = pids_on(gpu)
+    return p is not None and p <= set(mine)
 
 
 def list_jobs(todo):
@@ -106,6 +112,15 @@ def alive(pid_file, name):
         return False
 
 
+def pid_of(j):
+    """The pid of a training job that is alive, whoever started it, or None."""
+    d = os.path.dirname(j['out']); path = os.path.join(d, 'pid')
+    if not alive(path, os.path.basename(d)):
+        return None
+    with open(path) as f:
+        return int(f.read())
+
+
 def blocked(todo, dead):
     """The jobs of todo that can never start: a missing input is the output of a failed job (dead: outputs) or of a blocked one."""
     dead, out = set(dead), []
@@ -119,7 +134,7 @@ def blocked(todo, dead):
 def run_queue(todo, gpus, log_dir, poll=60, per_gpu=1):
     """Run the jobs whose output does not exist yet; returns the names of the failed ones. A failed training (train=True) is started
     once more (it resumes from its last checkpoint); its pid file keeps a restarted queue from starting it while it is alive. per_gpu: how many of its own jobs share a GPU; one with
-    a process of anybody else gets no new job."""
+    a process of anybody else gets no new job. A training of its list that an earlier queue started and that is still alive counts as its own."""
     os.makedirs(log_dir, exist_ok=True)
     env = dict(os.environ, OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1', NUMEXPR_NUM_THREADS='1')
     running, failed, dead, todo = [], [], set(), [j for j in todo if not os.path.exists(j['out'])]
@@ -141,12 +156,13 @@ def run_queue(todo, gpus, log_dir, poll=60, per_gpu=1):
             if not all(map(os.path.exists, j['needs'])):
                 continue
             pid_file = os.path.join(os.path.dirname(j['out']), 'pid') if j.get('train') else None
-            if pid_file and alive(pid_file, os.path.basename(os.path.dirname(j['out']))):
+            if pid_file and pid_of(j) is not None:
                 continue
             g = None
             if j.get('gpu', True):
-                load = [r['g'] for r in running]
-                g = next((x for x in sorted(gpus, key=load.count) if load.count(x) < per_gpu and free(x, [r['proc'].pid for r in running])), None)
+                before = {pid_of(q) for q in todo if q.get('train')} - {None}; mine = before | {r['proc'].pid for r in running}
+                load = {x: len((pids_on(x) or set()) & before) + sum(r['g'] == x for r in running) for x in gpus}
+                g = next((x for x in sorted(gpus, key=load.get) if load[x] < per_gpu and free(x, mine)), None)
                 if g is None:
                     continue
             cmd = [sys.executable] + j['cmd'](g) + ([] if g is None else ['--device', f'cuda:{g}'])
