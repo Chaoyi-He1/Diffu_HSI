@@ -211,3 +211,11 @@ infinitely many; rho and the factors below from the other half. Scripts and scor
 - *Version 3 against version 1* (the rule of ruling 2; both with everything of ruling 10, cube-mean part included, mean of five development settings): flowers 0.822 against 0.859, HSI-Drive 0.802 against 0.820. **Version 3 is adopted.** Chosen epoch on flowers: 100 (`uncond_w3_flower_s42_b64`).
   These HSI-Drive numbers used networks trained with all turns and a part trained with left-right turns; the final HSI-Drive network is `uncond_w3_drive_mirror_s42_b64`, its epoch chosen by the same rule. With that the design is complete, and the pilot runs once.
 - *Correction to ruling 10:* "at noise above the range its denoiser is worse than the Gaussian one on flowers" holds only at the three highest of the twelve levels, noise 14 to 79 times the range; at 6 times the range it is still 4 % better.
+
+**Ruling 12 (the final design, 2026-12-22 17:35 UTC; written before the pilot, no calibration cube scored).** B_W is version 3 with everything of rulings 10 and 11:
+
+- image networks `uncond_w3_flower_s42_b64` (all 8 turns) and `uncond_w3_drive_mirror_s42_b64` (left-right turns), both at **epoch 100**, the lowest loss on the clean monitoring cubes (0.7692 and 0.5883);
+- cube-mean parts `cube_mean_flower_s42.pt` and `cube_mean_drive_s42.pt` of 2026-12-22, 12 UTC (30 % field draws, dropout 0.2, context 4, 4 networks, the dataset's turns);
+- calibrated denoiser, random turns, 50 steps, K = 32, clamp [-1, 1].
+
+Development cubes, RMSE / W, mean of the four device-1 SNRs and device 2: flowers 0.833 and 0.779, HSI-Drive 0.779 and 0.767 (0.803 and 0.800 for the network trained with all turns). These cubes chose the design, so the numbers are optimistic. The pilot runs once, from the export of f1e5119; nothing of B_W is revised after it.
