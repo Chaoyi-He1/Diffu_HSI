@@ -10,6 +10,7 @@ import torch
 
 from data_loader.sensor_config import default_training_fields, load_config, training_sha
 from data_loader.warmstart_paths import file_sha256
+from model import wiener_diffusion as WD
 from model.cube_mean_regressor import CubeMeanRegressor
 from model.residual_wrapper import build_residual_model
 from scripts.sensor import make_spatial_prior as MS
@@ -26,6 +27,7 @@ def data(fake_sensor_root, synthetic_prior, tmp_path_factory):
     tmp = tmp_path_factory.mktemp('p5e'); np.savez(tmp / 'lin.npz', mu=synthetic_prior['mu'], C=synthetic_prior['C'], s=3e-7)
     (tmp / 'c.json').write_text(json.dumps(dict(default_training_fields(file_sha256(str(tmp / 'lin.npz'))), P_y=50.0, devices={}, e2_demosaic=[0.0] * 30, n_files_P_y=1, created='now', prior_path='lin.npz')))
     MS.main(['--domain', 'flower', '--data_root', fake_sensor_root, '--base_config', str(tmp / 'c.json'), '--base_prior', str(tmp / 'lin.npz'), '--out', str(tmp / 'w.npz'), '--config_out', str(tmp / 'cw.json')])
+    WD.load_field(str(tmp / 'w.npz'), CPU, first=True)
     files = [os.path.relpath(f, fake_sensor_root) for f in sorted(glob.glob(os.path.join(fake_sensor_root, 'MatFlower60', 'Train', 'P02[23]', '*_1.mat')))[:4]]
     return fake_sensor_root, str(tmp / 'cw.json'), str(tmp / 'w.npz'), files
 

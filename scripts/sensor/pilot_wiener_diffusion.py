@@ -98,8 +98,7 @@ def load_all(dom, old, device, data_root=DATA_ROOT):
     need = [f'{k}_{d}_{q}' for k in ('Bp', 'Bf') for d, q in SETTINGS]; absent = [k for k in need if k not in log] + [f for f in files if not os.path.exists(os.path.join(data_root, f))]
     if absent:
         raise ValueError(f'{dom}: missing {absent[:4]}')
-    with np.load(prior, allow_pickle=False) as z:
-        field = WD.WienerField({k: z[k] for k in ('kind', 'mu', 'C_bins', 'bins')}, device)
+    field = WD.load_field(prior, device)
 
     def net(run, seed):
         epoch = selected(run); path = os.path.join(RESULTS_ROOT, 'runs', run, f'checkpoint_epoch_{epoch}.pth'); meta = torch.load(path, map_location='cpu', weights_only=False, mmap=True)['meta']
@@ -110,7 +109,9 @@ def load_all(dom, old, device, data_root=DATA_ROOT):
     path = mean_file(dom, CUBE_MEAN_SEED); st = torch.load(path, map_location='cpu', weights_only=False)
     if (st['dom'], st['seed'], st['prior_sha256']) != (dom, CUBE_MEAN_SEED, sha['prior']):
         raise ValueError(f'{path} does not belong to {dom}')
-    unet, mode = net(B_W[dom], 42); bw = WD.amp(unet, CubeMean.load(field, st)); sha['cube_mean'] = file_sha256(path)
+    unet, mode = net(B_W[dom], 42); part = CubeMean.load(field, st); bw = WD.amp(unet, part); sha['cube_mean'] = file_sha256(path)
+    if {unet.symmetry, part.symmetry} != {N.SYMMETRY[dom]}:
+        raise ValueError(f'{dom}: trained with the turns {unet.symmetry!r} and {part.symmetry!r}, not {N.SYMMETRY[dom]!r}')
     trainer = DEV.trainer_of(unet, mode, field, device)
     regs = {f'D_W:{q}': net(N.dw_run(dom, q), q)[0] for q in N.DW_SEEDS}
     path = os.path.join(RESULTS_ROOT, f'field_mixture_{N.DOMS[dom]}.npz'); mix = FieldMixture(load_field_mixture(path), device); sha['mixture'] = file_sha256(path)

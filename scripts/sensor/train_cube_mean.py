@@ -55,8 +55,7 @@ def main(argv=None):
     if os.path.exists(out):
         raise FileExistsError(out)
     dev = torch.device(a.device); prior = N.spatial(a.dom)[1]
-    with np.load(prior, allow_pickle=False) as z:
-        field = WD.WienerField({k: z[k] for k in ('kind', 'mu', 'C_bins', 'bins')}, dev)
+    field = WD.load_field(prior, dev, first=True)
     tr = WD.WienerDiffusionTrainer(field, dev, DiffusionTrainer(device=dev, n_timesteps=1000).alpha_bars); cm = CubeMean(field, a.context, n_nets=a.nets, symmetry=N.SYMMETRY[a.dom])
     clean = DEV.clean_files(a.dom, a.data_root); monitor = [os.path.join(a.data_root, f) for f in DEV.split(clean, 64, 96)[1]]      # the half that never scores a design
     files = train_files(a.dom, a.data_root); t0 = time.time(); c = coefficients(cm, files, dev)

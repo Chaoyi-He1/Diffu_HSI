@@ -196,3 +196,18 @@ infinitely many; rho and the factors below from the other half. Scripts and scor
   factors per frequency bin and direction, fitted like alpha on the same clean cubes, read by the sensors it was trained for (device 1; D_WR: its own random rule) at 8 noise levels from 60 to 20 dB and interpolated in log sigma. The factors belong to the training: they are not
   fitted again for a changed sensor. On the development cubes this improves D_W with its part from 0.887 to 0.871 (flowers; HSI-Drive 0.826 to 0.823 without the average over turns). The bare regressors stay in every table.
 - *Text.* In the report "with its cube-mean part" becomes "with the additions B_W has". M5 (b) and M6 compare scores that contain the difference in accuracy, so their sentences say "a lower CRPS" and give the RMSE ratio; only M5 (a) is about the description of the error at one estimate.
+
+**Ruling 11 (after two reviews of ruling 10's code, 2026-12-22 13:10 UTC; still before the pilot).** Independent recalculations of the factors, of rho and of the regressors' `+cm` method agree with the code to 1e-8 or better. Changes:
+
+- *Signs of the eigenvectors.* The inputs and outputs of B_W's image network and of every cube-mean part are coordinates along eigenvectors of the prior, and the sign `eigh` returns differs between CPU and GPU (the GPUs used here agree). On the CPU the trained flower network lost half of its gain without an
+  error. The vectors of the training GPU are now stored next to each prior (`spatial_prior_<dataset>_basis.npz`) and every loader takes the signs from there. No finished number is affected: everything was trained and scored on the GPUs.
+- *D_W on HSI-Drive is not averaged over turns.* It was trained without them and the average makes it 1.2 % worse there (three seeds, [1.005, 1.018]), which would have favoured B_W; on flowers the average helps it (0.2 to 0.4 %) and stays. D_WA and D_WR are averaged over the turns they are
+  trained with. Continuing version 3 on HSI-Drive without any turns was not better than with left-right turns (after four epochs the loss is equal at ten of the twelve noise levels and 2 % higher at the two highest), so B_W keeps 'mirror'.
+- *The changed-sensor sentences* say "on average over 15 changed sensors" and name the sensors on which B_W is less accurate than at least one opponent.
+- *M6* is given with the RMSE ratio of the block means themselves; the records hold it.
+- *rho and alpha* are measured on all 248 clean cubes on flowers and on 200 per half on HSI-Drive (ruling 7 said 200 for both). Five of the 248 come from source image P022/82, which also has training patches. On HSI-Drive the clean cubes that choose epochs overlap the calibration cubes'
+  recording runs and pixels (there are no others); alpha and rho come from other runs.
+- *Test cubes* are read from the standard data folder only.
+- *Version 3 against version 1* (the rule of ruling 2; both with everything of ruling 10, cube-mean part included, mean of five development settings): flowers 0.822 against 0.859, HSI-Drive 0.802 against 0.820. **Version 3 is adopted.** Chosen epoch on flowers: 100 (`uncond_w3_flower_s42_b64`).
+  These HSI-Drive numbers used networks trained with all turns and a part trained with left-right turns; the final HSI-Drive network is `uncond_w3_drive_mirror_s42_b64`, its epoch chosen by the same rule. With that the design is complete, and the pilot runs once.
+- *Correction to ruling 10:* "at noise above the range its denoiser is worse than the Gaussian one on flowers" holds only at the three highest of the twelve levels, noise 14 to 79 times the range; at 6 times the range it is still 4 % better.

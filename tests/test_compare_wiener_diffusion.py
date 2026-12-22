@@ -241,20 +241,31 @@ def test_a_lower_crps_is_not_called_a_better_description():
     """Only M5 (a) compares two descriptions of one error. In M5 (b) and M6 the RMSE ratio of the same pair, not its CRPS ratio, stands next to the CRPS."""
     gain = lambda d, s, m: 0.0 if m == 'B_W' else 0.10 if 'field' in m or m in C.CLASSICAL else 0.03 if d == 'F' else 0.05
     for effect, holds in ((gain, True), (lambda d, s, m: 0.0, False)):
-        st = C.statements(C.collect(world(effect, run_sd=0.002)), 'fresh'); rows = C.written(st)['rows']
+        S = C.collect(world(effect, run_sd=0.002)); st = C.statements(S, 'fresh'); rows = C.written(st)['rows']
         assert [k for k, r in rows.items() if 'describe' in r] == ['M5a F', 'M5a V'] and all(st[k]['holds'] == holds for k in ('M5b F', 'M5b V', 'M6'))
         for k in ('M5b F', 'M5b V', 'M6'):
             assert 'the draws of B_W have a lower CRPS than ' in rows[k] and re.search(r'; this includes the difference in accuracy \(RMSE ratio ', rows[k])
             for o, e in st[k]['comparisons'].items():
                 d, name = o[0] if k == 'M6' else k[-1], o.split()[-1]
-                rmse = {**st[dict(F='M1', V='M2')[d]]['comparisons'], **st[f'M4 {d}']['comparisons']}[name]['ratio']
+                rmse = S.against('fresh', d, MEAN, name, f'rmse_{o.split()[1]}' if k == 'M6' else 'rmse_pct')['ratio']
                 assert e['rmse_ratio'] == rmse and f'{C.said(name)}: {C.both(e)}, RMSE ratio {rmse:.3f}' in rows[k]
         assert not any('rmse_ratio' in e for k in ('M1', 'M4 F', 'M5a F', 'M7') for e in st[k]['comparisons'].values()) and 'accuracy (' not in rows['M5a F']
     st = C.statements(C.collect(world(gain, run_sd=0.002)), 'fresh'); q = st['M5b V']['comparisons']; o = max(q, key=lambda x: q[x]['ratio'])
     assert abs(q[o]['ratio'] - np.exp(-0.10)) < 0.01 and abs(q[o]['rmse_ratio'] - np.exp(-0.05)) < 0.01
     assert f"accuracy (RMSE ratio {q[o]['rmse_ratio']:.3f} against {C.said(o)})" in C.written(st)['rows']['M5b V']
-    q = st['M6']['comparisons']; o = max(q, key=lambda x: q[x]['ratio']); d, _, name = o.split()
-    assert f"accuracy (RMSE ratio per pixel {q[o]['rmse_ratio']:.3f} against {C.said(f'{d} {name}')})" in C.written(st)['rows']['M6']
+    q = st['M6']['comparisons']; o = max(q, key=lambda x: q[x]['ratio'])
+    assert f"accuracy (RMSE ratio of the block means {q[o]['rmse_ratio']:.3f} against {C.said(o)})" in C.written(st)['rows']['M6']
+
+
+def test_the_sensors_on_which_B_W_loses_are_named():
+    """B_W wins by far on 5 of the 15 changed sensors and loses a little on the other 10: the mean holds, and the row and the headline name the 10."""
+    far = ('device2_30', 'states_5_40', 'states_5_20', 'states_10_40', 'states_10_20')
+    st = C.statements(C.collect(world(lambda d, s, m: 0.0 if m == 'B_W' else 0.15 if s in far else -0.05 if s in C.MEANS[C.CHANGED] else 0.1 * (m in C.CLASSICAL), run_sd=0.002)), 'fresh'); t = C.written(st)
+    assert st['M3b']['holds'] and t['headline'].startswith('On flowers, one diffusion prior is on average over 15 changed sensors the better choice')
+    for x in (t['headline'], t['rows']['M3a'], t['rows']['M3b']):
+        assert 'more accurate than every one of these opponents on 5, less accurate than at least one on 10 (blend with 25 % of device 2, ' in x and 'shift by 4 bands' in x and '15 states at 20 dB' in x
+        assert '5 states at 20 dB' not in x.split('at least one on 10 (')[1].split(')')[0].replace('15 states at 20 dB', '')
+    assert set(C.SENSOR) == set(C.MEANS[C.CHANGED]) and 'taken singly' not in t['rows']['M4 F']
 
 
 def test_the_field_around_its_own_estimate_decides_M5a_alone():
@@ -368,8 +379,8 @@ def test_a_report_of_one_dataset(dom, rows):
     assert not any(s['depends_on_seed_variance'] for s in res['statements'].values()) and 'own_seeds' not in json.dumps(res)
     assert ('without_the_five_classes' in res) == (dom == 'F') and all(k.split()[1] == dom for q in ('comparisons', 'table', 'uncertainty', 'run_sd') for k in res[q])
     assert f'{len(E.SEEDS[dom]) - 1} df' in C.readings((dom,))[0] and 'no headline' in C.readings((dom,))[0]
-    what = [r for r in C.readings((dom,)) if '"with the additions B_W has"' in r]; calls = dict(F='8 on flowers', V='2 on HSI-Drive')[dom]
-    assert len(what) == 1 and f'(network calls: {calls})' in what[0]
+    what = [r for r in C.readings((dom,)) if '"with the additions B_W has"' in r]; calls = dict(F='8 on flowers)', V='2 on HSI-Drive; D_W, trained without turns, is not averaged on HSI-Drive')[dom]
+    assert len(what) == 1 and f'(network calls: {calls}' in what[0]
     if dom == 'F':                                                                         # the family of ruling 6 stays two
         s = res['statements']['M7']; assert s['p_holm'] == pytest.approx(min(1.0, 2 * max(e['p_better'] for e in s['comparisons'].values())))
     with pytest.raises(ValueError, match='missing'):

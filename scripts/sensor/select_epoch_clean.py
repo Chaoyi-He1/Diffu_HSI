@@ -83,8 +83,7 @@ def diffusion_loss(meta, dom, files, device, data_root):
 
 
 def field_of(dom, device):
-    with np.load(N.spatial(dom)[1], allow_pickle=False) as z:
-        return WD.WienerField({k: z[k] for k in ('kind', 'mu', 'C_bins', 'bins')}, device)
+    return WD.load_field(N.spatial(dom)[1], device)
 
 
 def part_means(part, ds, start, batch, device):

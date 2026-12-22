@@ -187,6 +187,7 @@ def small(fake_sensor_root, synthetic_prior, tmp_path_factory):
                                                 e2_demosaic=[0.0] * 30, n_files_P_y=1, created='now', prior_path='lin.npz')))
     MS.main(['--domain', 'flower', '--data_root', fake_sensor_root, '--base_config', str(tmp / 'c.json'), '--base_prior', str(tmp / 'lin.npz'),
              '--out', str(tmp / 'w.npz'), '--config_out', str(tmp / 'cw.json')])
+    WD.load_field(str(tmp / 'w.npz'), CPU, first=True)
     # W_mix with one component is W
     w = E.World('F', 'cpu', fake_sensor_root, (str(tmp / 'cw.json'), str(tmp / 'w.npz')), mixture=str(tmp / 'w.npz'))
     return w, sorted(glob.glob(os.path.join(fake_sensor_root, 'MatFlower60', 'Train', 'P02[23]', '*_1.mat')))[:3], E.Setting(w, 'device1_30')
@@ -288,6 +289,9 @@ def test_the_additions_are_turns_the_part_and_least_squares_factors(small, dom, 
         d = torch.einsum('kcd,bdk->bck', f.V[f.idx], axes(by_hand(b.x0, b.s_post, dom)) * a[f.idx].T)
         torch.testing.assert_close(est[kind + '+cm'], (b.W[0] + f.idct(d)).clamp(-1, 1), rtol=0, atol=1e-5)
         torch.testing.assert_close(est[kind], (b.x0 + b.s_post * lopsided(None, dict(x0_hat=b.x0, s_post=b.s_post), None)).clamp(-1, 1).double(), rtol=0, atol=0)
+    st = E.Setting(w, 'device1_30'); c = E.measured_scale(st, [g], files)[id(g)]; b = next(iter(st.batches(files))); est = g.estimates(b)[0]                  # of M5 (b)
+    for m in est:
+        np.testing.assert_allclose(c[m], (E.bin_energy(f, est[m] - b.x) / (len(files) * st.err.energy)).numpy(), rtol=1e-6)
     g.alpha = g.alpha + 100; assert float(g.estimates(b)[0][kind + '+cm'].abs().max()) == 1.0
 
 
@@ -434,7 +438,8 @@ def test_a_run_on_test_cubes(section4):
         assert code['scripts/sensor/p5_networks.py'] == file_sha256(P5.__file__) and {'model/layers.py', 'data_loader/spatial_mmse.py'} <= set(code)
     r = read('D_W_s42'); p = r['provenance']; run = E.run_name('F', 'D_W', 42); assert r['network_calls'] == {'D_W': 1, 'D_W+cm': 8}
     other = json.loads((tmp / 'eval' / 'p5_fresh_F_device1_20_D_W_s42.json').read_text())['provenance']                       # one fit for all settings
-    assert other['alpha_sha256'] == p['alpha_sha256'] == E.array_sha(E.make_group(s['w'], 'D_W_s42', None, s['files'][:2]).alpha)
+    g = E.make_group(s['w'], 'D_W_s42', None, s['files'][:1]); g = E.Regressor(s['w'], 'D_W', g.net, g.net_cm, g.cm, s['files'][:2])
+    assert other['alpha_sha256'] == p['alpha_sha256'] == E.array_sha(g.alpha)
     for role, e in (('checkpoint', 3), ('checkpoint_cm', 5)):
         assert (p[role]['run'], p[role]['epoch'], p[role]['sha256']) == (run, e, file_sha256(f"{s['run'](run)}/checkpoint_epoch_{e}.pth"))
     assert p['cube_mean']['options']['steps'] == 8000 and p['cube_mean']['monitoring_loss'] == [0.5] * 4
@@ -592,7 +597,8 @@ def test_a_claim_of_a_dead_process_is_taken_over(tmp_path, capsys):
 
 
 @pytest.mark.parametrize('sig', [signal.SIGTERM, signal.SIGHUP])
-def test_a_run_that_is_killed_gives_its_claims_back(section4, monkeypatch, sig):
+def test_a_run_that_is_killed_gives_its_claims_back(section4, monkeypatch, sig, request):
+    at_first = signal.signal(sig, signal.SIG_DFL); request.addfinalizer(lambda: signal.signal(sig, at_first))      # the tests themselves may run under nohup
     lock = section4['tmp'] / 'eval' / 'p5_fresh_F_device1_30_B_W_s42.json.lock'; E.main(['--dom', 'F', '--freeze']); before = signal.getsignal(sig)
     monkeypatch.setattr(E, 'evaluate', lambda *a: time.sleep(60)); pid = os.fork()
     if pid == 0:

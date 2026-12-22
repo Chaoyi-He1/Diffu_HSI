@@ -74,8 +74,12 @@ def load_net(run, epoch, device):
 def prior_net(net, field, dom, seed=''):
     """The image network under bf16, with the cube-mean networks of `seed` (train_cube_mean.py) if one is given."""
     from model.cube_mean import CubeMean
-    path = os.path.join(RESULTS_ROOT, 'cube_mean', f'cube_mean_{N.DOMS[dom]}_s{seed}.pt')
-    return WD.amp(net, CubeMean.load(field, torch.load(path, map_location='cpu', weights_only=False)) if seed else None)
+    if not seed:
+        return WD.amp(net)
+    part = CubeMean.load(field, torch.load(os.path.join(RESULTS_ROOT, 'cube_mean', f'cube_mean_{N.DOMS[dom]}_s{seed}.pt'), map_location='cpu', weights_only=False))
+    if part.symmetry != net.symmetry:                                                    # the sampler turns both by the network's symmetry
+        raise ValueError(f"the cube-mean part was trained with the turns {part.symmetry!r}, the image network with {net.symmetry!r}")
+    return WD.amp(net, part)
 
 
 def trainer_of(net, mode, field, device):
@@ -125,8 +129,7 @@ def main(argv=None):
     files = clean_files(a.dom, a.data_root); score, rho_files = split(files, a.n_dev, a.n_rho)
     print(f'{a.dom}: {len(files)} clean monitoring cubes; scored {len(score)} ({len(set(map(source_image, score)))} clusters), rho {len(rho_files)}', flush=True)
     cfg, prior = N.spatial(a.dom)
-    with np.load(prior, allow_pickle=False) as z:
-        field = WD.WienerField({k: z[k] for k in ('kind', 'mu', 'C_bins', 'bins')}, dev)
+    field = WD.load_field(prior, dev)
     U = WD.SpectralWienerTrainer(field, dev, DiffusionTrainer(device=dev, n_timesteps=1000).alpha_bars).U
     nets = []
     for r in a.runs:

@@ -230,6 +230,26 @@ def test_the_cube_mean_part_is_used_by_both_trainers(world, spectral):
         torch.testing.assert_close(a, cm.replace(tr, b, x_t, t))
 
 
+def test_the_signs_of_the_eigenvectors_are_those_of_the_first_training(world, tmp_path):
+    """Another device may return every eigenvector with the other sign: the coordinates of a trained network must not depend on it."""
+    path = str(tmp_path / 'w.npz'); np.savez(path, **world['prior'])
+    with pytest.raises(FileNotFoundError, match='signs'):
+        WD.load_field(path, CPU)
+    a = WD.load_field(path, CPU, first=True); basis = tmp_path / 'w_basis.npz'; s = np.random.default_rng(0)
+    with np.load(basis) as z:
+        old = dict(z)
+    new = dict(old, V=old['V'] * s.choice([-1.0, 1.0], (len(old['V']), 1, old['V'].shape[2])), U=old['U'] * s.choice([-1.0, 1.0], old['U'].shape[1])); np.savez(basis, **new)
+    b = WD.load_field(path, CPU, first=True); live = b.w > 1e-8 * b.w.max(); sel = live[:, None].expand_as(b.V).numpy()
+    np.testing.assert_allclose(b.V.numpy()[sel], new['V'][sel], atol=1e-9); np.testing.assert_allclose(b.U.numpy(), new['U'], atol=1e-9); assert not np.allclose(a.U.numpy(), b.U.numpy())
+    x = cubes(world, 2); t = torch.tensor([100, 600]); q = [WD.SpectralWienerTrainer(f, CPU, world['tr'].alpha_bars) for f in (a, b)]; torch.testing.assert_close(*(c.inputs(x, t)[0] for c in q))
+    np.savez(basis, **dict(new, prior_sha256='x'))
+    with pytest.raises(ValueError, match='another prior'):
+        WD.load_field(path, CPU)
+    np.savez(basis, **dict(new, V=np.roll(new['V'], 1, 2)))
+    with pytest.raises(ValueError, match='not the eigenvectors'):
+        WD.load_field(path, CPU)
+
+
 def test_calibration(world):
     """On its own draws the field needs no correction: rho = 1 whatever the network says. On cubes with twice its SD the exact correction is known; a denoiser that makes
     twice that correction gets the factor 1/2, and what is left is the exact error."""

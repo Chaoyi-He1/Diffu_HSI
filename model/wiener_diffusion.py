@@ -13,12 +13,15 @@ the Gaussian field itself. The sampler draws x_0 | x_t, y from N(D(x_t), rho E(s
 an untrained network its draws are draws of W's posterior. rho (level x bin) is the trained denoiser's error energy over E's.
 Cubes are [B, 64, H, W] on the trainer scale; the linear algebra is float64.
 """
+import os
+
 import numpy as np
 import torch
 
 from data_loader.linear_estimate import expand_matrix
 from data_loader.random_sensor import SYMMETRIES
 from data_loader.spatial_mmse import check_spatial
+from data_loader.warmstart_paths import file_sha256
 from model.posterior_draw import dct_matrix
 
 UNCOND = {'sensor': None}
@@ -60,7 +63,19 @@ class WienerField:
         self.count = torch.bincount(self.idx).double()
         self.H, self.W, self.C, self.nb = *bins.shape, S.shape[1], len(S)
         self.Dh, self.Dw = (torch.as_tensor(dct_matrix(n)).to(**f) for n in bins.shape)
+        lam, U = torch.linalg.eigh(torch.einsum('n,nij,nj,nkj->ik', self.count / self.count.sum(), self.V, self.w, self.V))
+        K = int((lam > 1e-8 * lam[-1]).sum()); self.lam, self.U = lam.flip(0)[:K], U.flip(1)[:, :K]      # the principal directions of the pixel covariance: [K], [C, K]
         self.V2 = self.V ** 2
+
+    def align(self, V, U):
+        """Take the signs of the eigenvectors from V [nb, C, r] and U [C, K], another device's result for the same prior."""
+        def signs(a, ref, live):
+            o = (a * ref.to(a)).sum(-2)
+            if a.shape != ref.shape or float(o.abs()[live].min()) < 0.99:
+                raise ValueError('these are not the eigenvectors of this prior')
+            return a * torch.where(o < 0, -1.0, 1.0).unsqueeze(-2)
+        self.V, self.U = signs(self.V, V, self.w > 1e-8 * self.w.max()), signs(self.U, U, self.lam > 0)
+        return self
 
     def dct(self, x):
         """[B, c, H, W] -> [B, c, HW]"""
@@ -89,6 +104,27 @@ class WienerField:
         """[B, C]: the SD of the Gaussian denoiser's error per band, averaged (as a variance) over the frequencies."""
         var = torch.einsum('bck,nbk->nbc', self.V2, self.error_eig(s))                    # [B, nb, C]: diag of E per bin
         return torch.sqrt(torch.einsum('b,nbc->nc', self.count, var) / self.count.sum())
+
+
+def basis_file(prior):
+    return os.path.splitext(prior)[0] + '_basis.npz'
+
+
+def load_field(prior, device, first=False):
+    """The WienerField of a prior file with fixed signs of its eigenvectors. The networks' inputs and outputs are coordinates along these vectors, and the sign that eigh returns
+    differs between CPU and GPU: with the wrong ones a trained network loses its gain without an error. <prior>_basis.npz holds the vectors that the networks were trained
+    with; first=True (a training) writes it if there is none."""
+    path, sha = basis_file(prior), file_sha256(prior)
+    with np.load(prior, allow_pickle=False) as z:
+        field = WienerField({k: z[k] for k in ('kind', 'mu', 'C_bins', 'bins')}, device)
+    if first and not os.path.exists(path):
+        tmp = f'{path}.{os.getpid()}.npz'; np.savez(tmp, V=field.V.cpu().numpy(), U=field.U.cpu().numpy(), prior_sha256=sha); os.replace(tmp, path)
+    if not os.path.exists(path):
+        raise FileNotFoundError(f'{path}: the signs of the eigenvectors that networks for this prior are trained with')
+    with np.load(path, allow_pickle=False) as z:
+        if str(z['prior_sha256']) != sha:
+            raise ValueError(f'{path} belongs to another prior than {prior}')
+        return field.align(torch.as_tensor(z['V']), torch.as_tensor(z['U']))
 
 
 class WienerDiffusionTrainer:
@@ -157,10 +193,7 @@ class SpectralWienerTrainer(WienerDiffusionTrainer):
 
     def __init__(self, field, device, alpha_bars, augment=True, symmetry='square'):
         super().__init__(field, device, alpha_bars, augment, symmetry)
-        f = field; share = f.count / f.count.sum()
-        lam, U = torch.linalg.eigh(torch.einsum('n,nij,nj,nkj->ik', share, f.V, f.w, f.V))
-        self.K = int((lam > 1e-8 * lam[-1]).sum())
-        self.lam, self.U = lam.flip(0)[:self.K], U.flip(1)[:, :self.K]                    # [K], [C, K]
+        f = field; share = f.count / f.count.sum(); self.lam, self.U, self.K = f.lam, f.U, len(f.lam)
         P = torch.einsum('ck,ncj->nkj', self.U, f.V) ** 2 * share[:, None, None]           # weight of the bin's eigenvalue j in direction k
         s2 = (self.s ** 2)[:, None, None]; tot = f.w[None] + s2
         on_k = lambda g: torch.einsum('nkj,tnj->tk', P, g)

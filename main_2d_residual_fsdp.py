@@ -72,7 +72,7 @@ from model.regression_trainer import RegressionTrainer  # noqa: E402
 from model.residual_wrapper import (MODES, ONE_CALL_MODES, SENSOR_MODES, XR_MODES, batch_to_cond,  # noqa: E402
                                     build_residual_model, target_for)
 from model.varhead_trainer import VarheadTrainer  # noqa: E402
-from model.wiener_diffusion import W_TRAINERS, WienerField  # noqa: E402
+from model.wiener_diffusion import W_TRAINERS, load_field  # noqa: E402
 from scripts.uq.split_halves import read_split  # noqa: E402
 
 N_TIMESTEPS = 1000
@@ -309,9 +309,7 @@ def make_trainer(args, device):
     if args.mode in ('varhead', 'varhead_fam'):
         return VarheadTrainer(device=device, n_timesteps=N_TIMESTEPS)
     if args.mode in W_TRAINERS:                                       # spec 2026-12-22: the prior file is the Gaussian field
-        with np.load(args.prior, allow_pickle=False) as z:
-            field = WienerField({k: z[k] for k in ('kind', 'mu', 'C_bins', 'bins')}, device)
-        return W_TRAINERS[args.mode](field, device, DiffusionTrainer(device=device, n_timesteps=N_TIMESTEPS).alpha_bars, symmetry=getattr(args, 'symmetry', 'square'))
+        return W_TRAINERS[args.mode](load_field(args.prior, device, first=True), device, DiffusionTrainer(device=device, n_timesteps=N_TIMESTEPS).alpha_bars, symmetry=getattr(args, 'symmetry', 'square'))
     return DiffusionTrainer(device=device, n_timesteps=N_TIMESTEPS, loss_type=args.loss_type,
                             prediction_type=args.prediction_type, snr_gamma=args.snr_gamma if args.snr_gamma > 0 else None)
 

@@ -83,6 +83,7 @@ SCALED = MAIN                                    # the settings of M5 and M6: B_
 KINDS = dict(F=('D_W', 'D_WA', 'D_WR'), V=('D_W', 'D_WA'))
 OPTIONS = dict(D_W=(False, False), D_WA=(True, False), D_WR=(True, True))                 # (augment_cubes, random_sensor) in the checkpoint's meta
 RUNS = dict(D_W='regress_fam_l1_{}_spatial_s{}_b64', D_WA='regress_fam_l1_{}_spatial_aug_s{}_b64', D_WR='regress_fam_l1_{}_spatial_rand_s{}_b64')
+NOT_AVERAGED = (('D_W', 'V'),)                   # trained without turns: the average helps it on flowers and hurts it here (development cubes, ruling 11)
 CHUNK, BATCH = 16, 64                            # cubes per pass (K draws of each are held on the GPU), draws per network call
 FACTOR_SNRS, WORKERS = np.linspace(60.0, 20.0, 8), 8                                      # where the regressors' factors are fitted (dB); data loaders
 
@@ -182,7 +183,7 @@ def rmse_pct(est, x):
 
 def point_scores(field, U, est, x):
     e = est.double() - x.double()
-    return dict(rmse_pct=rmse_pct(est, x), energy=DEV.energies(field, U, e, e))
+    return dict(rmse_pct=rmse_pct(est, x), energy=DEV.energies(field, U, e, e), **{f'rmse_{n}x{n}': rmse_pct(pool(est.double(), n), pool(x.double(), n)) for n in blocks_of(field)})
 
 
 def gaussian_scores(err, est, x, scale=None, tag=''):
@@ -368,8 +369,7 @@ class World:
     def __init__(self, dom, device, data_root=DATA_ROOT, spatial=None, mixture=None):
         self.dom, self.device, self.data_root = dom, torch.device(device), data_root
         self.cfg_path, self.prior_path = spatial or N.spatial(dom); self.cfg = load_config(self.cfg_path); check_prior_file(self.cfg, self.prior_path)
-        with np.load(self.prior_path, allow_pickle=False) as z:
-            self.field = WD.WienerField({k: z[k] for k in ('kind', 'mu', 'C_bins', 'bins')}, self.device)
+        self.field = WD.load_field(self.prior_path, self.device)
         self.prior_sha = file_sha256(self.prior_path); ab = DiffusionTrainer(device=self.device, n_timesteps=1000).alpha_bars
         self.trainers = {m: T(self.field, self.device, ab, symmetry=N.SYMMETRY[dom]) for m, T in WD.W_TRAINERS.items()}; self.U = self.trainers['uncond_w3'].U
         self.mixture_path = mixture or os.path.join(RESULTS_ROOT, f'field_mixture_{N.DOMS[dom]}.npz')
@@ -487,7 +487,7 @@ def group_files(world, group, epoch=None):
 
 def fixed(world):
     """What the manifest and the records state besides the files of the groups."""
-    return dict(spatial_prior_sha256=world.prior_sha, sensor_config_sha=training_sha(world.cfg))
+    return dict(spatial_prior_sha256=world.prior_sha, basis_sha256=file_sha256(WD.basis_file(world.prior_path)), sensor_config_sha=training_sha(world.cfg))
 
 
 def freeze(dom, data_root=DATA_ROOT):
@@ -544,7 +544,8 @@ class Regressor:
 
     def __init__(self, world, kind, net, net_cm, cube_mean, files):
         self.world, self.kind, self.net, self.net_cm, self.cm = world, kind, net, net_cm, cube_mean
-        self.turns = torch.unique(world.trainers['uncond_w3'].allowed(torch.cartesian_prod(*[torch.arange(2, device=world.device)] * 3)), dim=0)
+        every = torch.cartesian_prod(*[torch.arange(2, device=world.device)] * 3)
+        self.turns = every[:1].bool() if (kind, world.dom) in NOT_AVERAGED else torch.unique(world.trainers['uncond_w3'].allowed(every), dim=0)
         self.calls = {kind: 1, kind + '+cm': len(self.turns)}; self.log_sigma, self.alpha = self.fit(files)
 
     def averaged(self, W, s):
@@ -855,6 +856,8 @@ def main(argv=None):
     else:
         if 'clean' in a.cubes or free:
             raise ValueError(f'test cubes are scored on their own and as the spec fixes it; not allowed: clean, {sorted(free)}')
+        if os.path.realpath(a.data_root) != os.path.realpath(DATA_ROOT):
+            raise ValueError(f'test cubes are read from {DATA_ROOT} only')
         check_gate(a.dom); manifest, manifest_sha = frozen_networks(a.dom); check_tree(); output = SE.output_path
     todo = plan(a.dom, a.cubes, a.settings, a.groups, lambda n: os.path.exists(output(n)), a.missing)
     with claims([output(record_name(c, a.dom, s, g)) for s, t in todo for g, cubes in t.items() for c in cubes]) as release:
