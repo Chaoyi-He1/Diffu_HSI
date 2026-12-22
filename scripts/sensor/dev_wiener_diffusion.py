@@ -67,7 +67,7 @@ def load_net(run, epoch, device):
         ck = torch.load(os.path.join(RESULTS_ROOT, 'runs', run, f'checkpoint_epoch_{e}.pth'), map_location='cpu', weights_only=False)
         sd = {k: v.double() / n for k, v in ck['model_state_dict'].items()}
         avg = sd if avg is None else {k: avg[k] + v for k, v in sd.items()}
-    m = build_residual_model(ck['meta']['mode'], int(ck['meta']['base_channels'])); m.load_state_dict({k: v.float() for k, v in avg.items()})
+    m = build_residual_model(ck['meta']['mode'], int(ck['meta']['base_channels'])); m.load_state_dict({k: v.float() for k, v in avg.items()}); m.symmetry = ck['meta'].get('symmetry', 'square')
     return m.float().to(device).eval(), ck['meta']['mode']
 
 
@@ -78,15 +78,22 @@ def prior_net(net, field, dom, seed=''):
     return WD.amp(net, CubeMean.load(field, torch.load(path, map_location='cpu', weights_only=False)) if seed else None)
 
 
+def trainer_of(net, mode, field, device):
+    """The trainer of a prior network from load_net: its mode and the symmetry it was trained with."""
+    return WD.W_TRAINERS[mode](field, device, DiffusionTrainer(device=device, n_timesteps=1000).alpha_bars, symmetry=net.symmetry)
+
+
 def rho_steps(trainer, n=RHO_LEVELS):
     return sorted(set(torch.searchsorted(torch.log(trainer.s), torch.linspace(float(trainer.s[0].log()), float(trainer.s[-1].log()), n, dtype=torch.float64,
                                                                              device=trainer.s.device)).clamp(max=trainer.n_timesteps - 1).tolist()))
 
 
-def measure_rho(net, trainer, files, data_root, batch=48):
+def calibrated(net, trainer, files, data_root, batch=48):
+    """(the prior network `net` (WD.amp) with its factors alpha, rho), both measured on the clean cubes `files`."""
     A = N_A(trainer.device)
     cube = lambda f: torch.einsum('dc,hwc->dhw', A, torch.as_tensor(2 * load_cube01(os.path.join(data_root, f)) - 1).to(A))
-    return WD.error_ratio(net, trainer, (torch.stack([cube(f) for f in files[i:i + batch]]) for i in range(0, len(files), batch)), rho_steps(trainer))
+    alpha, rho = WD.calibrate(net, trainer, (torch.stack([cube(f) for f in files[i:i + batch]]) for i in range(0, len(files), batch)), rho_steps(trainer))
+    return WD.amp(net.net, net.cube_mean, alpha), rho
 
 
 def N_A(device):
@@ -111,7 +118,7 @@ def main(argv=None):
     ap.add_argument('--n_dev', type=int, default=64); ap.add_argument('--n_rho', type=int, default=96); ap.add_argument('--K', type=int, default=4)
     ap.add_argument('--steps', type=int, default=50); ap.add_argument('--batch', type=int, default=64)
     ap.add_argument('--settings', nargs='+', default=['device1:60', 'device1:40', 'device1:30', 'device1:20', 'device2:30']); ap.add_argument('--tag', default='')
-    ap.add_argument('--rho', default='measured', choices=('measured', 'one'))
+    ap.add_argument('--rho', default='measured', choices=('measured', 'one'), help="'one': neither rho nor alpha")
     a = ap.parse_args(argv)
     from model.cube_mean_regressor import CubeMeanRegressor; from scripts.sensor.train_cube_mean_regressor import regressor_file                # they import this module
     dev = torch.device(a.device); torch.backends.cuda.matmul.allow_tf32 = True
@@ -120,19 +127,18 @@ def main(argv=None):
     cfg, prior = N.spatial(a.dom)
     with np.load(prior, allow_pickle=False) as z:
         field = WD.WienerField({k: z[k] for k in ('kind', 'mu', 'C_bins', 'bins')}, dev)
-    ab = DiffusionTrainer(device=dev, n_timesteps=1000).alpha_bars
-    trainers = {m: T(field, dev, ab) for m, T in WD.W_TRAINERS.items()}; U = trainers['uncond_w3'].U
+    U = WD.SpectralWienerTrainer(field, dev, DiffusionTrainer(device=dev, n_timesteps=1000).alpha_bars).U
     nets = []
     for r in a.runs:
-        run, ep = r.rsplit(':', 1); ep, _, cm = ep.partition('@'); net, mode = load_net(run, ep, dev); rho = part = None
+        run, ep = r.rsplit(':', 1); ep, _, cm = ep.partition('@'); net, mode = load_net(run, ep, dev); rho = part = tr = None
         if mode in W_MODES:
-            net = prior_net(net, field, a.dom, cm)
+            tr = trainer_of(net, mode, field, dev); net = prior_net(net, field, a.dom, cm)
         elif cm:                                                                         # a regressor's own cube-mean part, trained on device 1
             part = CubeMeanRegressor.load(field, torch.load(regressor_file(a.dom, 'device1', cm), map_location='cpu', weights_only=False))
         if mode in W_MODES and a.rho == 'measured':
-            rho = measure_rho(net, trainers[mode], rho_files, a.data_root)
+            net, rho = calibrated(net, tr, rho_files, a.data_root)
         run += '@' + cm if cm else ''
-        nets.append((run, ep, net, mode, rho, part))
+        nets.append((run, ep, net, tr, rho, part))
     for st in a.settings:
         device, snr = st.split(':')
         ds = HFDSensorSim(a.data_root, 'test', load_config(cfg), device=device, setting=dict(mode='sequential', snr_db=float(snr)), prior_path=prior)
@@ -141,11 +147,11 @@ def main(argv=None):
         for i in range(0, len(items), a.batch):
             B = ds.collate_fn(items[i:i + a.batch]); x = B['x'].double().to(dev)
             m = WD.FieldMeasurement(np.asarray(H), np.asarray(b), B['y'].double().to(dev), float(B['sigma'][0])); W = WD.wiener(field, m); ref.append(energies(field, U, W - x, W - x))
-            for j, (run, ep, net, mode, rho, part) in enumerate(nets):
+            for j, (run, ep, net, tr, rho, part) in enumerate(nets):
                 t1 = time.time()
                 with torch.no_grad():
-                    if mode in W_MODES:
-                        d = torch.stack([WD.posterior(net, trainers[mode], m, 1, a.steps, rho, first=k, cubes=range(i, i + len(x)), clamp=None)[0] for k in range(a.K)]) - x
+                    if tr is not None:
+                        d = torch.stack([WD.posterior(net, tr, m, 1, a.steps, rho, first=k, cubes=range(i, i + len(x)), clamp=None)[0] for k in range(a.K)]) - x
                         mean = d.mean(0); e1 = energies(field, U, mean, mean)       # K draws; then K -> infinity: mean over pairs
                         e2 = {k: np.mean([energies(field, U, p, p)[k] for p in d], 0) for k in e1}
                         e = {k: (a.K * e1[k] - e2[k]) / (a.K - 1) for k in e1} if a.K > 1 else e1

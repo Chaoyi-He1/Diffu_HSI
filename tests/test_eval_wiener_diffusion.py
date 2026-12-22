@@ -428,11 +428,10 @@ def test_the_part_gets_the_network_chosen_with_it(section4, small):
 
 
 def test_cube_mean_files_must_follow_the_recipe(section4):
-    w, tmp = section4['w'], section4['tmp']; old = '94faeb5d8eafd0aab1cd69ee4eaa5d645e1fe10b'
+    w, tmp = section4['w'], section4['tmp']
     both = [dict(steps=100), dict(far=0.0), dict(drop=0.0), dict(n_train=8999), dict(context=3), dict(width=256), dict(steps=None), dict(far=None),
-            dict(drop=None), dict(seed=43), dict(dom='V'), dict(prior_sha256='x')]
-    for kind, more in (('B_W', [dict(drop=None, git_head=old), dict(steps=100, git_head=old)]),
-                       ('D_W', [dict(sensor_config_sha='x'), dict(sensors='random'), dict(steps=None, git_head=old)])):
+            dict(drop=None), dict(seed=43), dict(dom='V'), dict(prior_sha256='x'), dict(symmetry='mirror')]
+    for kind, more in (('B_W', []), ('D_W', [dict(sensor_config_sha='x'), dict(sensors='random')])):
         for change in both + more:
             part_file(w, kind, tmp / f'{kind}.pt', **change)
             with pytest.raises(ValueError, match=f"does not fit {kind} seed 42 on F: {next(iter(change))}: "):
@@ -440,7 +439,7 @@ def test_cube_mean_files_must_follow_the_recipe(section4):
         part_file(w, kind, tmp / f'{kind}.pt', nets=CubeMean(w.field, 4, n_nets=1).state()['nets'])
         with pytest.raises(ValueError, match='nets: 1, required 4'):
             E.small_networks(w, kind, 42)
-    part_file(w, 'B_W', tmp / 'B_W.pt', steps=None, far=None, git_head=old)                # B_W's two files of that commit do not state these
+    part_file(w, 'B_W', tmp / 'B_W.pt')
     m, p = E.small_networks(w, 'B_W', 42); assert len(m.nets) == 4 and p['options']['steps'] == 8000 and p['options']['far'] == 0.3
 
 

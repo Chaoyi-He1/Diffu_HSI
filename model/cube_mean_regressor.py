@@ -42,8 +42,8 @@ def draw_sigma(config, n, gen, device):
 class CubeMeanRegressor(CubeMean):
     """The coordinates (coefficients, turned) and the size of the networks are CubeMean's."""
 
-    def __init__(self, field, context=4, width=512, n_nets=4, drop=DROP):
-        super().__init__(field, context, width, 0, drop)
+    def __init__(self, field, context=4, width=512, n_nets=4, drop=DROP, symmetry='square'):
+        super().__init__(field, context, width, 0, drop, symmetry)
         self.bins, self.at = torch.unique(self.b, return_inverse=True)                   # the low bins (0 first), each coefficient's place in them
         self.V, self.sw = field.V[self.bins], torch.sqrt(field.w[self.bins])             # [l, C, r], [l, r]
         n, r = self.w.shape

@@ -1,7 +1,7 @@
 """The pilot of the Wiener-centred diffusion spec (2026-12-22, sections 3 and 8) on the 68 calibration cubes of each dataset; no test cube is read.
 
 Scores W, W_mix (the classical mixture of Gaussian fields), the regressors D_W and the diffusion prior B_W; B+ and B+f are taken from the pilot of the spatial-baseline spec (same cubes and readings).
-All estimates are clamped to [-1, 1]. B_W: K = 32 seeds, 50 steps, rho from monitoring cubes (HSI-Drive: from other recording runs than the scored cubes'). Takes the gate decision; written once.
+All estimates are clamped to [-1, 1]. B_W: K = 32 seeds, 50 steps, alpha and rho from monitoring cubes (HSI-Drive: from other recording runs than the scored cubes'). Takes the gate decision; written once.
 B_W has one run here and its interval holds no seed variance; the pilot supports no statement about B_W against D_W (ruling 7), so that comparison gets no verdict.
 Everything both datasets need is loaded and checked before the first calibration cube is read. The scores of every finished setting are kept in <out>.partial; a run that was cut off goes on from there, but
 only with exactly the same files.
@@ -28,7 +28,6 @@ from data_loader.sensor_forward import guidance_operator  # noqa: E402
 from data_loader.warmstart_paths import DATA_ROOT, RESULTS_ROOT, file_sha256, git_head  # noqa: E402
 from model import wiener_diffusion as WD  # noqa: E402
 from model.cube_mean import CubeMean  # noqa: E402
-from model.diffusion_trainer import DiffusionTrainer  # noqa: E402
 from model.residual_wrapper import compose, regress_forward  # noqa: E402
 from scripts.paired_stats import source_image  # noqa: E402
 from scripts.sensor import dev_wiener_diffusion as DEV  # noqa: E402
@@ -43,7 +42,7 @@ from scripts.uq_eval import gaussian_metrics, sample_metrics  # noqa: E402
 SPEC = 'docs/superpowers/specs/2026-12-22-wiener-centred-diffusion-design.md'
 OUT, W1 = os.path.join(SENSOR_DIR, 'diag__p5_pilot.json'), os.path.join(SENSOR_DIR, 'diag__w1_pilot.json')
 K, STEPS, N_RHO = 32, 50, 200                    # N_RHO: HSI-Drive, per half; flowers: all clean cubes
-B_W = dict(F='uncond_w3_flower_s42_b64', V='uncond_w3_drive_s42_b64'); CUBE_MEAN_SEED = 42        # the design fixed by ruling 10
+B_W = dict(F='uncond_w3_flower_s42_b64', V='uncond_w3_drive_mirror_s42_b64'); CUBE_MEAN_SEED = 42        # the design fixed by ruling 10
 NO_VERDICT = 'none: one run of B_W, and D_W without augmentation or a cube-mean part (ruling 7)'
 
 
@@ -112,12 +111,13 @@ def load_all(dom, old, device, data_root=DATA_ROOT):
     if (st['dom'], st['seed'], st['prior_sha256']) != (dom, CUBE_MEAN_SEED, sha['prior']):
         raise ValueError(f'{path} does not belong to {dom}')
     unet, mode = net(B_W[dom], 42); bw = WD.amp(unet, CubeMean.load(field, st)); sha['cube_mean'] = file_sha256(path)
-    trainer = WD.W_TRAINERS[mode](field, device, DiffusionTrainer(device=device, n_timesteps=1000).alpha_bars)
+    trainer = DEV.trainer_of(unet, mode, field, device)
     regs = {f'D_W:{q}': net(N.dw_run(dom, q), q)[0] for q in N.DW_SEEDS}
     path = os.path.join(RESULTS_ROOT, f'field_mixture_{N.DOMS[dom]}.npz'); mix = FieldMixture(load_field_mixture(path), device); sha['mixture'] = file_sha256(path)
-    sets = rho_sets(dom, files, data_root); nets = [(mask, bw, DEV.measure_rho(bw, trainer, fs, data_root)) for mask, fs in sets]
+    sets = rho_sets(dom, files, data_root); nets = [(mask, *DEV.calibrated(bw, trainer, fs, data_root)) for mask, fs in sets]
     sha['rho_files'] = [hashlib.sha256('\n'.join(sorted(fs)).encode()).hexdigest() for _, fs in sets]
-    rho = [dict(n_scored=int(m.sum()), n_files=len(fs), steps=DEV.rho_steps(trainer), rho=q[DEV.rho_steps(trainer)].cpu().numpy().round(4).tolist()) for (m, fs), (_, _, q) in zip(sets, nets)]
+    at = DEV.rho_steps(trainer); table = lambda v: v[at].cpu().numpy().round(3).tolist()
+    rho = [dict(n_scored=int(m.sum()), n_files=len(fs), steps=at, rho=table(q), alpha=table(n.alpha)) for (m, fs), (_, n, q) in zip(sets, nets)]
     return SimpleNamespace(cfg=cfg, prior=prior, files=files, field=field, trainer=trainer, nets=nets, regs=regs, mix=mix, sha=sha, rho=rho, old={k: log[k] for k in need})
 
 

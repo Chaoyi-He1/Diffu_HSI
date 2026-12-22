@@ -20,8 +20,8 @@ FAR, DROP = 0.3, 0.2
 
 
 class CubeMean:
-    def __init__(self, field, context=1, width=512, n_nets=4, drop=DROP):
-        self.field, self.context, self.width, self.drop = field, int(context), int(width), float(drop)
+    def __init__(self, field, context=1, width=512, n_nets=4, drop=DROP, symmetry='square'):
+        self.field, self.context, self.width, self.drop, self.symmetry = field, int(context), int(width), float(drop), symmetry
         self.low = [(i, j) for i in range(self.context) for j in range(self.context)]    # (0, 0) first
         dev = field.mu.device
         self.lin = torch.tensor([i * field.W + j for i, j in self.low], device=dev)
@@ -58,8 +58,10 @@ class CubeMean:
 
     # ------------------------------------------------------------------------- training
     def turned(self, c, gen=None):
-        """Coefficients of randomly flipped / transposed cubes."""
+        """Coefficients of randomly turned cubes: 'square', flips along H and W and the transpose; 'mirror', the flip along W."""
         k = torch.randint(0, 2, (len(c), 3), device=c.device, generator=gen).bool()
+        if self.symmetry == 'mirror':
+            k[:, [0, 2]] = False
         f = torch.where(k[:, None, :2], self.sign[None], torch.ones_like(self.sign[None])).prod(2)
         c = c * f[:, :, None].to(c)
         return torch.where(k[:, 2, None, None], c[:, self.swap], c)
@@ -106,11 +108,11 @@ class CubeMean:
         return D + (self.field.mu[0, :, 0, 0] + d - D.mean((2, 3)))[:, :, None, None]
 
     def state(self):
-        return dict(context=self.context, width=self.width, drop=self.drop, nets=[{k: v.cpu() for k, v in n.state_dict().items()} for n in self.nets])
+        return dict(context=self.context, width=self.width, drop=self.drop, symmetry=self.symmetry, nets=[{k: v.cpu() for k, v in n.state_dict().items()} for n in self.nets])
 
     @classmethod
     def load(cls, field, state):
-        m = cls(field, state['context'], state['width'], len(state['nets']), state.get('drop', 0.0))       # the first files (names ending in 'plain') had none
+        m = cls(field, state['context'], state['width'], len(state['nets']), state.get('drop', 0.0), state.get('symmetry', 'square'))       # the first files (names ending in 'plain') had none
         for n, sd in zip(m.nets, state['nets']):
             n.load_state_dict(sd); n.eval()
         return m

@@ -62,7 +62,7 @@ def main(argv=None):
     dev = torch.device(a.device); cfg, prior = N.spatial(a.dom); config = load_config(cfg)
     with np.load(prior, allow_pickle=False) as z:
         field = WD.WienerField({k: z[k] for k in ('kind', 'mu', 'C_bins', 'bins')}, dev)
-    m = CubeMeanRegressor(field, a.context, n_nets=a.nets)
+    m = CubeMeanRegressor(field, a.context, n_nets=a.nets, symmetry=N.SYMMETRY[a.dom])
     monitor = [os.path.join(a.data_root, f) for f in DEV.split(DEV.clean_files(a.dom, a.data_root), 64, 96)[1]]      # the half that never scores a design
     files = T.train_files(a.dom, a.data_root); t0 = time.time(); c = T.coefficients(m, files, dev)
     train, held = operators(a.sensors, N_SENSORS, [a.seed, 0], a.data_root), operators(a.sensors, N_MONITOR, [0, 1], a.data_root)

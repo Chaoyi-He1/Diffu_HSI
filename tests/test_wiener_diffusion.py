@@ -230,10 +230,35 @@ def test_the_cube_mean_part_is_used_by_both_trainers(world, spectral):
         torch.testing.assert_close(a, cm.replace(tr, b, x_t, t))
 
 
-def test_error_ratio_of_the_field_itself_is_one(world):
-    rho = WD.error_ratio(WD.zero_net, world['tr'], [cubes(world, 200, seed=s) for s in (5, 6)], [0, 100, 400, 999])
-    assert rho.shape == (1000, world['field'].nb)
-    assert float((rho[[0, 100, 400, 999]].mean(1) - 1).abs().max()) < 0.12
+def test_calibration(world):
+    """On its own draws the field needs no correction: rho = 1 whatever the network says. On cubes with twice its SD the exact correction is known; a denoiser that makes
+    twice that correction gets the factor 1/2, and what is left is the exact error."""
+    f, tr = world['field'], world['tr']; at = [0, 100, 400, 999]; own = [cubes(world, 200, seed=s) for s in (5, 6)]
+    al, rho = WD.calibrate(WD.zero_net, tr, own, at); assert al.shape == (1000, f.nb, f.w.shape[1]) and rho.shape == (1000, f.nb)
+    assert float((rho[at].mean(1) - 1).abs().max()) < 0.12
+    al, r2 = WD.calibrate(lambda x, c, t: 0.3 * torch.sin(50 * x), tr, own, at); assert float(al.mean()) < 0.1 and float((r2[at] / rho[at] - 1).abs().max()) < 0.05
+
+    class Twice(WD.WienerDiffusionTrainer):
+        def denoise(self, model, x_t, t):
+            s = self.s[t]; x = x_t / torch.sqrt(self.alpha_bars[t]).view(-1, 1, 1, 1); c = f.denoise(x, s); w = 4 * f.w[None]
+            return c + 2 * (f.mu + f.idct(f.spectral(f.dct(x - f.mu), w / (w + s[:, None, None] ** 2))) - c)
+    al, rho = WD.calibrate(None, Twice(f, CPU, tr.alpha_bars), [f.mu + 2 * (x - f.mu) for x in own], at); live = f.w > 1e-3 * f.w.max()
+    a = al[400][live] - 0.5; assert float(a.abs().mean()) < 0.06 and abs(float(a.mean())) < 0.03 and float((al[250] - (al[100] + al[400]) / 2).abs().max()) < 0.5
+    s2 = tr.s[400] ** 2; want = (4 * f.w * s2 / (4 * f.w + s2)).sum(1) / (f.w * s2 / (f.w + s2)).sum(1); assert float((rho[400] / want - 1).abs().max()) < 0.12
+
+
+def test_the_factors_and_the_turns_enter_the_sampler(world, monkeypatch):
+    f, tr = world['field'], world['tr']; x = cubes(world, 2); t = torch.tensor([100, 600]); x_t = noisy(tr, x, t); net = lambda x, c, t: 0.2 * torch.sin(30 * x)
+    al = torch.rand((1000, f.nb, f.w.shape[1]), dtype=torch.float64, generator=torch.Generator().manual_seed(0)); c = tr.denoise(WD.zero_net, x_t, t); d = tr.denoise(WD.amp(net), x_t, t) - c
+    torch.testing.assert_close(tr.denoise(WD.amp(net, alpha=al), x_t, t), c + torch.cat([f.idct(f.spectral(f.dct(d[[i]]), al[t[i]][None])) for i in (0, 1)]), atol=1e-6, rtol=0)
+    # a network that always adds the same ramp: with 'mirror' the ramp along the rows stays, the one along the columns is turned away on average
+    n = x.shape[-1]; r = torch.linspace(-1, 1, n); H, b = world['op']; m = WD.FieldMeasurement(H, b, reading(world, x[:1], 0.05).expand(80, -1, -1, -1), 0.05); left = {}
+    for sym in ('square', 'mirror'):
+        s = WD.WienerDiffusionTrainer(f, CPU, tr.alpha_bars, symmetry=sym)
+        for ax, ramp in (('rows', r[:, None]), ('columns', r[None])):
+            one = lambda x, c, t: (0.5 * ramp).expand_as(x); q = (WD.sample(one, s, m, range(80), 5, clamp=None) - WD.sample(WD.zero_net, s, m, range(80), 5, clamp=None)).mean(0)
+            left[sym, ax] = float((q * ramp).mean())
+    top = left['mirror', 'rows']; assert top > 0 and all(abs(left[k]) < 0.35 * top for k in left if k != ('mirror', 'rows'))
 
 
 def test_training_step_and_mode(world):

@@ -367,7 +367,7 @@ class World:
         with np.load(self.prior_path, allow_pickle=False) as z:
             self.field = WD.WienerField({k: z[k] for k in ('kind', 'mu', 'C_bins', 'bins')}, self.device)
         self.prior_sha = file_sha256(self.prior_path); ab = DiffusionTrainer(device=self.device, n_timesteps=1000).alpha_bars
-        self.trainers = {m: T(self.field, self.device, ab) for m, T in WD.W_TRAINERS.items()}; self.U = self.trainers['uncond_w3'].U
+        self.trainers = {m: T(self.field, self.device, ab, symmetry=N.SYMMETRY[dom]) for m, T in WD.W_TRAINERS.items()}; self.U = self.trainers['uncond_w3'].U
         self.mixture_path = mixture or os.path.join(RESULTS_ROOT, f'field_mixture_{N.DOMS[dom]}.npz')
 
     def clock(self):
@@ -438,7 +438,7 @@ def checkpoint(world, run, epoch, want):
     """(checkpoint, provenance); its meta must agree with `want`."""
     path = os.path.join(run_dir(run), f'checkpoint_epoch_{epoch}.pth')
     ck = torch.load(path, map_location='cpu', weights_only=False, mmap=True); meta = ck['meta']      # mmap: two thirds of a file is the optimizer
-    have = dict(meta, seed=meta['args']['seed'], augment_cubes=bool(meta.get('augment_cubes')), random_sensor=bool(meta.get('random_sensor')))
+    have = dict(meta, seed=meta['args']['seed'], symmetry=meta.get('symmetry', 'square'), augment_cubes=bool(meta.get('augment_cubes')), random_sensor=bool(meta.get('random_sensor')))
     bad = [f'{k}: {have.get(k)!r}, required {v!r}' for k, v in dict(want, prior_sha256=world.prior_sha).items() if have.get(k) != v]
     if bad:
         raise ValueError(f'{run} does not fit this evaluation: ' + '; '.join(bad))
@@ -450,9 +450,7 @@ def small_networks(world, kind, seed):
     """(cube-mean part, provenance) of a file that was made for this method, dataset and seed by the one recipe."""
     dom, cls = world.dom, CubeMean if kind == 'B_W' else CubeMeanRegressor; path = cube_mean_file(dom, kind, seed)
     file = torch.load(path, map_location='cpu', weights_only=False); st = dict(file, nets=len(file['nets']))
-    if kind == 'B_W' and str(st.get('git_head')).startswith('94faeb5'):
-        st = dict(dict(steps=8000, far=0.3), **st)       # train_cube_mean.py knew no other values at that commit and did not store these two
-    want = dict(RECIPE, dom=dom, seed=seed, prior_sha256=world.prior_sha)
+    want = dict(RECIPE, dom=dom, seed=seed, symmetry=N.SYMMETRY[dom], prior_sha256=world.prior_sha)
     if kind != 'B_W':
         want.update(sensors='random' if kind == 'D_WR' else 'device1', sensor_config_sha=training_sha(world.cfg))
     bad = [f'{k}: {st.get(k)!r}, required {v!r}' for k, v in want.items() if st.get(k) != v]
@@ -472,12 +470,12 @@ def group_files(world, group, epoch=None):
     kind, seed = parse_group(group); run = run_name(world.dom, kind, seed); part = small_networks(world, kind, seed)
     at = lambda cm: selected(run, cm=cm) if epoch is None else epoch
     if kind == 'B_W':
-        ck = checkpoint(world, run, at(False), dict(seed=seed))
+        ck = checkpoint(world, run, at(False), dict(seed=seed, symmetry=N.SYMMETRY[world.dom]))
         if ck[1]['mode'] not in W_MODES:
             raise ValueError(f"{run}: mode {ck[1]['mode']!r}")
         return dict(checkpoint=ck, cube_mean=part)
     aug, rand = OPTIONS[kind]; e, e_cm = at(False), at(True)
-    want = dict(mode='regress_fam', seed=seed, augment_cubes=aug, random_sensor=rand, sensor_device='device1', sensor_config_sha=training_sha(world.cfg))
+    want = dict(mode='regress_fam', seed=seed, augment_cubes=aug, symmetry=N.SYMMETRY[world.dom] if aug else 'square', random_sensor=rand, sensor_device='device1', sensor_config_sha=training_sha(world.cfg))
     ck = checkpoint(world, run, e, want)
     return dict(checkpoint=ck, checkpoint_cm=ck if e_cm == e else checkpoint(world, run, e_cm, want), cube_mean=part)
 
@@ -600,7 +598,7 @@ def make_group(world, group, epoch=None, rho_files=(), n_draws=K, steps=STEPS, m
         g = Regressor(world, parse_group(group)[0], net, net_cm, f['cube_mean'])
     else:
         net, mode = WD.amp(build(world, f['checkpoint']), f['cube_mean']), prov['checkpoint']['mode']
-        rho = DEV.measure_rho(net, world.trainers[mode], list(rho_files), world.data_root); prov['rho_sha256'] = array_sha(rho)
+        net, rho = DEV.calibrated(net, world.trainers[mode], list(rho_files), world.data_root); prov.update(rho_sha256=array_sha(rho.cpu()), alpha_sha256=array_sha(net.alpha.cpu()))
         g = Prior(world, net, mode, rho, n_draws, steps)
     g.provenance = prov
     return g

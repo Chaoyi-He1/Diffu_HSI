@@ -36,9 +36,11 @@ def turn(x, k, back=False):
     return x
 
 
-def _with_mean(trainer, model, D, x_t, t):
-    cm = getattr(model, 'cube_mean', None)
-    return D if cm is None else cm.replace(trainer, D, x_t, t)
+def _finish(trainer, model, c, D, x_t, t):
+    """D with the frequency bin 0 of model.cube_mean, then its correction to the Gaussian denoiser c scaled by model.alpha [T, nb, r] (calibrate)."""
+    cm, alpha, f = getattr(model, 'cube_mean', None), getattr(model, 'alpha', None), trainer.field
+    D = D if cm is None else cm.replace(trainer, D, x_t, t)
+    return D if alpha is None else c + f.idct(f.spectral(f.dct(D - c), alpha[t]))
 
 
 class WienerField:
@@ -120,7 +122,7 @@ class WienerDiffusionTrainer:
         """D(x_t), float64."""
         c, e = self.centre(x_t, t)
         r = model(x_t.float(), dict(sensor=None, x0_hat=c, s_post=e), t)
-        return _with_mean(self, model, c.double() + e.double() * r.double(), x_t, t)
+        return _finish(self, model, c.double(), c.double() + e.double() * r.double(), x_t, t)
 
     def allowed(self, k):
         """Random bits k [..., 3] -> the turns of this symmetry."""
@@ -190,7 +192,7 @@ class SpectralWienerTrainer(WienerDiffusionTrainer):
 
     def denoise(self, model, x_t, t):
         c, a, b, l = self.inputs(x_t, t)
-        return _with_mean(self, model, c + torch.einsum('ck,bkhw->bchw', self.U, self.e[t][:, :, None, None] * self._net(model, a, b, l, t).double()), x_t, t)
+        return _finish(self, model, c, c + torch.einsum('ck,bkhw->bchw', self.U, self.e[t][:, :, None, None] * self._net(model, a, b, l, t).double()), x_t, t)
 
     def get_loss(self, model, x_0, cond=None, t=None, *, loss_in_fp32=True):
         x = x_0.float().to(self.device)
@@ -281,22 +283,24 @@ def _noise(shape, gens, device):
 
 @torch.no_grad()
 def sample(model, trainer, meas, seeds, n_steps, rho=None, clamp=(-1.0, 1.0), **cg):
-    """One posterior draw per cube; seeds: one integer per cube (a cube's draw does not depend on its batch). At every step x_0 is drawn
+    """One posterior draw per cube; seeds: one integer per cube (a cube's draw does not depend on its batch). At every step the network sees x_t in a random turn (one of
+    trainer.symmetry) and its output is turned back: the prior is symmetric even where the network is not. Then x_0 is drawn
     from N(D(x_t), rho E) given the measurement (perturb the prior mean and the reading, then condition once) and x_prev from the exact
     q(x_prev | x_t, x_0); the last x_0 is returned. Conditioning is exact for the field itself, so with an untrained network the draws have
     W's posterior mean and covariance at any number of steps. rho: None or the [T, nb] ratio of the trained denoiser's error energy to
-    the Gaussian one's. The noise does not depend on the network: draws of two networks with the same seeds are coupled."""
+    the Gaussian one's (calibrate). The noise does not depend on the network: draws of two networks with the same seeds are coupled."""
     f = trainer.field; shape = (len(seeds), f.C, f.H, f.W)
     gens = [torch.Generator(device=trainer.device).manual_seed(int(k)) for k in seeds]
     ts = step_grid(trainer, n_steps)
     trainer.last_nfe = len(ts)
+    turns = trainer.allowed(torch.stack([torch.randint(0, 2, (len(ts), 3), generator=g, device=trainer.device) for g in gens]))
     x = _noise(shape, gens, trainer.device)                                                # s(T - 1) is above the field's largest SD
     for i, step in enumerate(ts):
         t = torch.full((shape[0],), step, device=trainer.device, dtype=torch.long)
         g = f.error_eig(trainer.s[t[:1]])                                                  # [1, nb, r]: one level for the batch
         if rho is not None:
             g = g * rho[step].to(g)[None, :, None]
-        x0 = trainer.denoise(model, x, t) + f.idct(f.spectral(f.dct(_noise(shape, gens, trainer.device)), torch.sqrt(g)))
+        x0 = turn(trainer.denoise(model, turn(x, turns[:, i]), t), turns[:, i], back=True) + f.idct(f.spectral(f.dct(_noise(shape, gens, trainer.device)), torch.sqrt(g)))
         x0 = condition(f, meas, x0, g, noise=_noise(meas.y.shape, gens, trainer.device), **cg)
         if i + 1 == len(ts):
             return x0 if clamp is None else x0.clamp(*clamp)
@@ -316,14 +320,14 @@ def wiener(field, meas, **cg):
     return condition(field, meas, field.mu.expand(n, -1, field.H, field.W), field.w[None].expand(n, -1, -1), **cg)
 
 
-def amp(net, cube_mean=None):
+def amp(net, cube_mean=None, alpha=None):
     """The network under bf16 autocast, as it was trained (5 times faster than float32 on the GPU, output within 1 %). cube_mean: a model.cube_mean.CubeMean that
-    supplies the frequency bin 0 of the denoiser."""
+    supplies the frequency bin 0 of the denoiser; alpha: the factors of calibrate."""
     def run(x_t, cond, t):
         with torch.autocast(x_t.device.type, dtype=torch.bfloat16):
             r = net(x_t, cond, t)
         return r.float()
-    run.cube_mean = cube_mean
+    run.net, run.cube_mean, run.alpha = net, cube_mean, alpha
     return run
 
 
@@ -345,21 +349,47 @@ def posterior(model, trainer, meas, K, n_steps, rho=None, first=0, cubes=None, b
     return (est if clamp is None else est.clamp(*clamp)), torch.stack(out).reshape(K, *W.shape)
 
 
+class Factors:
+    """Least-squares factors alpha of a correction d to a Gaussian estimate, towards the truth's own deviation y from it, along every eigen-direction of every frequency bin."""
+
+    def __init__(self, field):
+        self.field = field; z = lambda: torch.zeros(field.nb, field.w.shape[1], device=field.mu.device, dtype=torch.float64)
+        self.dy, self.dd, self.yy, self.n = z(), z(), z(), 0
+
+    def add(self, d, y):
+        f = self.field; u, v = (torch.einsum('kdc,bdk->bck', f.V[f.idx], f.dct(e)) for e in (d, y)); self.n += len(d)
+        for s, q in ((self.dy, u * v), (self.dd, u * u), (self.yy, v * v)):
+            s.index_add_(0, f.idx, q.sum(0).T)
+
+    def alpha(self, top=1.5):
+        return (self.dy / self.dd.clamp(min=1e-300)).clamp(0.0, top)
+
+    def error(self, alpha):
+        """[nb]: what is left of y per bin after alpha d is taken away, per cube."""
+        return (self.yy - 2.0 * alpha * self.dy + alpha ** 2 * self.dd).sum(1) / self.n
+
+
 @torch.no_grad()
-def error_ratio(model, trainer, batches, levels):
-    """rho [T, nb] measured on held-out cubes: at each step of `levels`, the trained denoiser's error energy per frequency bin over the
-    field's own prediction trace(E_b); interpolated in log s between the levels, constant outside them."""
-    f, num, n = trainer.field, torch.zeros(len(levels), trainer.field.nb, device=trainer.device, dtype=torch.float64), 0
+def calibrate(model, trainer, batches, levels):
+    """(alpha [T, nb, r], rho [T, nb]) of a denoiser on held-out clean cubes, measured at the steps `levels`, interpolated in log s and constant outside them. No sensor is
+    involved. alpha: the factors of its correction D - c to the Gaussian denoiser c. Far from the training scenes a network says too much: at high noise and in weak
+    directions the best factor is 0.1 to 0.5. rho: the error energy of the corrected denoiser per frequency bin over the field's own prediction trace(E_b)."""
+    f, acc = trainer.field, [Factors(trainer.field) for _ in levels]
     for j, x in enumerate(batches):
-        x = x.double().to(trainer.device); n += len(x)
+        x = x.double().to(trainer.device)
         for i, step in enumerate(levels):
             g = torch.Generator(device='cpu').manual_seed(1000 * j + i)
             eps = torch.randn(x.shape, generator=g, dtype=torch.float64).to(x.device)
             t = torch.full((len(x),), step, device=x.device, dtype=torch.long); ab = trainer.alpha_bars[step]
-            e2 = f.dct(trainer.denoise(model, torch.sqrt(ab) * x + torch.sqrt(1.0 - ab) * eps, t) - x) ** 2
-            num[i].index_add_(0, f.idx, e2.sum((0, 1)))
-    lv = torch.as_tensor(levels, device=trainer.device)
-    rho = num / (n * f.count[None] * f.error_eig(trainer.s[lv]).sum(2)).clamp(min=1e-300)
-    ls, lx = torch.log(trainer.s).cpu().numpy(), torch.log(trainer.s[lv]).cpu().numpy()
-    o = np.argsort(lx); r = rho.cpu().numpy()[o]
-    return torch.as_tensor(np.stack([np.interp(ls, lx[o], r[:, b]) for b in range(f.nb)], 1))
+            x_t = torch.sqrt(ab) * x + torch.sqrt(1.0 - ab) * eps; c = f.denoise(x_t / torch.sqrt(ab), trainer.s[t])
+            acc[i].add(trainer.denoise(model, x_t, t) - c, x - c)
+    lv = torch.as_tensor(levels, device=trainer.device); al = torch.stack([a.alpha() for a in acc])
+    rho = torch.stack([a.error(b) for a, b in zip(acc, al)]) / (f.count[None] * f.error_eig(trainer.s[lv]).sum(2)).clamp(min=1e-300)
+    return tuple(_between(trainer, lv, v) for v in (al, rho))
+
+
+def _between(trainer, steps, v):
+    """The values v [len(steps), ...] at every step of the schedule: linear in log s, constant outside."""
+    ls = torch.log(trainer.s); o = torch.argsort(steps); a, v = ls[steps[o]].contiguous(), v[o]; i = torch.searchsorted(a, ls).clamp(1, len(a) - 1)
+    w = ((ls - a[i - 1]) / (a[i] - a[i - 1])).clamp(0.0, 1.0).view(-1, *[1] * (v.dim() - 1))
+    return (1.0 - w) * v[i - 1] + w * v[i]

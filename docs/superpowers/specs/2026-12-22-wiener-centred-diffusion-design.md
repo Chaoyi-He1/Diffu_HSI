@@ -178,3 +178,21 @@ statistics sound, but the following had to change.
   hardly help. The number of runs per method and dataset is fixed by a ruling before the first training of D_WA or D_WR starts, and is the same for all methods of a dataset.
 - *Development look, on record:* one review scored version 3 at epoch 44 on 64 clean flower monitoring cubes under all 15 changed sensors (4 draws): B_W over D_W with its cube-mean part 0.960, over D_W 0.909, over W 0.858, over W_mix 0.831. Most of the gain
   over the regressor comes from 5 states (0.81, 0.91) and device 2 (0.94); on the other 12 sensors it is 0.95-1.005.
+
+**Ruling 10 (what the development cubes still changed in the design, 2026-12-22 11:40 UTC; before the pilot, no calibration or test cube scored).** All numbers: 64 clean development cubes per dataset, RMSE / W, 4 draws extrapolated to
+infinitely many; rho and the factors below from the other half. Scripts and scores in `Diffu_results/logs_p5/dev/`.
+
+- *Calibrated denoiser.* Far from the training scenes the network says too much: along the weak spectral directions and at high noise the best factor for its correction D - c to the Gaussian denoiser c is 0.1 to 0.5, and at noise above the range its
+  denoiser is worse than the Gaussian one on flowers (loss 1.08 to 1.16). So D' = c + V diag(alpha) V^T (D - c): alpha per frequency bin and eigen-direction, the least-squares factor in [0, 1.5] on the clean cubes that also measure rho, at the same 12 levels. No
+  sensor is involved. rho stays one number per bin, measured on D'. (One rho per direction was tried: better on flowers, 2 % worse on HSI-Drive at 20 dB; dropped.)
+- *Random turns while sampling.* At every step every draw shows the network x_t in a random turn and turns the output back. No extra network call.
+  Both together, version 3 at epoch 66: flowers 0.841 -> 0.833 (device 1), 0.788 -> 0.782 (device 2); HSI-Drive 0.809 -> 0.798, 0.807 -> 0.794. Also tried: 12, 25 and 100 steps instead of 50; none was better on both datasets.
+- *Symmetry of the scenes.* Turning a cube by all 8 symmetries of the square is right for close-ups of flowers and wrong for driving scenes, which have an up and a down (mean brightness slope along the rows -1.1e-3 per pixel, 7 standard errors from 0; along the columns
+  3e-5). D_W, trained without turns, loses 4 % on HSI-Drive when it is averaged over the 8 turns, so it uses the orientation, and B_W was denied it. From now on the symmetry group is a property of the dataset (`spatial_records.SYMMETRY`): flowers 'square', HSI-Drive
+  'mirror' (left-right only), for **every** method: B_W's training and sampling, D_WA's `--augment_cubes`, all cube-mean parts. Continuing version 3 for 4 epochs from epoch 79 on HSI-Drive: 0.803 with all turns, 0.794 with left-right turns; on flowers no difference in the loss. So
+  B_W on HSI-Drive is trained again from the start with `--symmetry mirror` (`uncond_w3_drive_mirror_s42_b64`, started 11:10 UTC); the flower run stands. The pilot waits for it.
+- *Tried and dropped:* 30 % draws of the field among the image network's training cubes (no gain in 4 epochs on flowers).
+- *The regressors get the same help.* What ruling 5 calls "with a cube-mean part" (`+cm`) is now the regressor with everything B_W has: its estimate averaged over the dataset's symmetries (8 or 2 calls), then its own cube-mean part, then its correction to W scaled by
+  factors per frequency bin and direction, fitted like alpha on the same clean cubes, read by the sensors it was trained for (device 1; D_WR: its own random rule) at 8 noise levels from 60 to 20 dB and interpolated in log sigma. The factors belong to the training: they are not
+  fitted again for a changed sensor. On the development cubes this improves D_W with its part from 0.887 to 0.871 (flowers; HSI-Drive 0.826 to 0.823 without the average over turns). The bare regressors stay in every table.
+- *Text.* In the report "with its cube-mean part" becomes "with the additions B_W has". M5 (b) and M6 compare scores that contain the difference in accuracy, so their sentences say "a lower CRPS" and give the RMSE ratio; only M5 (a) is about the description of the error at one estimate.

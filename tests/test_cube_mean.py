@@ -45,6 +45,12 @@ def test_turned_coefficients_are_those_of_turned_cubes(world):
     assert hit == set(range(8))
 
 
+def test_mirror_turns_along_the_rows_only(world):
+    f, _ = world; m = CubeMean(f, 3, 8, 1, symmetry='mirror'); x = cubes(f, 1); a, b = m.coefficients(x), m.coefficients(x.flip(3))
+    got = m.turned(a.expand(200, -1, -1), torch.Generator().manual_seed(0)); near = lambda w: (got - w).abs().amax((1, 2)) < 1e-6
+    assert bool((near(a) | near(b)).all()) and 60 < int(near(b).sum()) < 140 and m.state()['symmetry'] == CubeMean.load(f, m.state()).symmetry == 'mirror'
+
+
 def test_it_learns_a_two_cluster_mean(world):
     """Cube means from two narrow clusters: the exact conditional mean is known and the trained network comes close to it."""
     f, tr = world; torch.manual_seed(0); m = CubeMean(f, 1, 64, 1, drop=0); r = m.w.shape[1]; sd = torch.sqrt(m.w[0])
