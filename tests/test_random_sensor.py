@@ -65,6 +65,17 @@ def test_turn_is_uniform_over_the_eight_symmetries():
         RS.turn(np.zeros((4, 5, 3)), rng)
 
 
+def test_mirror_turns_left_and_right_only(built):
+    x = np.random.default_rng(0).random((5, 5, 3)); rng = np.random.default_rng(1); turned = [RS.turn(x, rng, 'mirror') for _ in range(1000)]
+    same, mirrored = (sum(np.array_equal(t, g) for t in turned) for g in (x, x[:, ::-1])); assert same + mirrored == 1000 and abs(same - 500) < 80
+    a, b = (sim(built, augment_cubes=True, symmetry=s) for s in ('square', 'mirror')); up = lambda ds: [float(ds._cube(i)[:, :, 0].sum(1)[0]) for i in range(len(ds))]; plain = up(sim(built))
+    assert up(b) == plain and up(a) != plain                                             # the rows stay in their order
+    assert b.checkpoint_extra()['symmetry'] == 'mirror' and 'symmetry' not in a.checkpoint_extra()
+    for bad in (dict(symmetry='mirror'), dict(augment_cubes=True, symmetry='x')):
+        with pytest.raises(ValueError, match='symmetry'):
+            sim(built, **bad)
+
+
 def reference_draw(R1, R2, rng):
     """draw_sensor written out element by element from the rule in the module's text."""
     if rng.uniform() < 0.5:
@@ -287,6 +298,19 @@ def test_only_the_regressor_takes_the_options(built):
     TR.check_mode_args(train_args(built, '--augment_cubes', *px))
     with pytest.raises(ValueError, match='does not go with --pixel_scenario'):
         TR.check_mode_args(train_args(built, '--random_sensor', *px))
+
+
+def test_symmetry_of_a_run(built):
+    aug, prior = '--augment_cubes', ('uncond_w3', 'x0', 'l2'); mirror = ('--symmetry', 'mirror')
+    with pytest.raises(ValueError, match='--symmetry goes with'):
+        TR.check_mode_args(train_args(built, *mirror))
+    assert TR.training_options(train_args(built, aug, *mirror)) == dict(augment_cubes=True, symmetry='mirror') and 'symmetry' not in vars(train_args(built))
+    for extra, want in (((), 'square'), (mirror, 'mirror')):
+        args = train_args(built, *extra, mode=prior); assert TR.make_trainer(args, CPU).symmetry == want
+        meta = TR.checkpoint_meta(args, 0.02, 1.0, 'p'); assert meta.get('symmetry', 'square') == want
+        other = train_args(built, *(() if extra else mirror), mode=prior); ck = dict(meta=meta, scheduler_state_dict=dict(T_max=1)); assert TR.check_resume_meta(ck, args, 0.02, 'p')
+        with pytest.raises(ValueError, match='symmetry'):
+            TR.check_resume_meta(ck, other, 0.02, 'p')
 
 
 def test_training_resume_guard_and_evaluation_end_to_end(built, monkeypatch):

@@ -11,6 +11,9 @@ and touch training items only: the monitoring set stays device 1, unturned, so i
 
 Each option has its own rng, default_rng([config seed + STREAM, epoch, file key]), next to the two of HFDSensorSim (+0 the setting, +1 the noise), so
 switching one on changes neither the settings nor the noise of the items it leaves alone. numpy / scipy only.
+
+--symmetry        which turns --augment_cubes and the uncond_w modes use: 'square' (default), all 8 symmetries of the square, or 'mirror', left-right only,
+                  for images with an up and a down (HSI-Drive: road below, sky above).
 """
 import copy
 
@@ -18,16 +21,19 @@ import numpy as np
 
 from data_loader.scenarios import _shift
 
+SYMMETRIES = ('square', 'mirror')
 TURN_STREAM, SENSOR_STREAM = 2, 3                # added to the config seed
 # the rule is stored in the checkpoint: a run is not resumed under another one. Uniform ranges; gain_sd: the SD of a state's log gain
 RULE = dict(base='device1', p_base=0.5, partner='ph5', blend=[0.0, 1.0], shift_bands=[-4.0, 4.0], gain_sd=0.3, n_states=[5, 30])
 
 
-def turn(x, rng):
-    """One of the 8 symmetries of the square, each with probability 1/8, applied to the cube x [H, H, L]."""
+def turn(x, rng, symmetry='square'):
+    """One of the 8 symmetries of the square, each with probability 1/8, applied to the cube x [H, H, L]; 'mirror': left-right (axis 1) or nothing."""
     if x.shape[0] != x.shape[1]:
         raise ValueError(f'only square cubes are turned, got {x.shape}')
     k = rng.integers(0, 2, 3)
+    if symmetry == 'mirror':
+        k[[0, 2]] = 0
     x = x[::-1] if k[0] else x
     x = x[:, ::-1] if k[1] else x
     return np.ascontiguousarray(x.transpose(1, 0, 2) if k[2] else x)

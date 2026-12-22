@@ -61,6 +61,7 @@ REPO = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, REPO)
 from data_loader.hfd_residual import HFDResidualData, limit_worker_threads, residual_collate_fn  # noqa: E402
 from data_loader.hfd_sensor_sim import HFDSensorSim  # noqa: E402
+from data_loader.random_sensor import SYMMETRIES  # noqa: E402
 from data_loader.scenarios import load_s_table  # noqa: E402
 from data_loader.sensor_config import check_prior_file, load_config, load_file_lists  # noqa: E402
 from data_loader.sensor_model import DEVICES  # noqa: E402
@@ -116,6 +117,8 @@ def get_parser():
     # SUPPRESS: absent from args unless given, so args.json and every checkpoint's meta stay as they were without the two options
     ap.add_argument('--augment_cubes', action='store_true', default=argparse.SUPPRESS,
                     help='spec 2026-12-22: turn the training cubes at random before they are measured (--mode regress_fam only)')
+    ap.add_argument('--symmetry', choices=SYMMETRIES, default=argparse.SUPPRESS,
+                    help="the turns of --augment_cubes and of the uncond_w modes: 'square' (all 8, what a run without the option uses) or 'mirror' (left-right only)")
     ap.add_argument('--random_sensor', action='store_true', default=argparse.SUPPRESS,
                     help='D_WR: read half of the sequential training items with a response matrix drawn around device 1 '
                          '(data_loader/random_sensor.py; --mode regress_fam with a spatial prior only)')
@@ -193,7 +196,8 @@ def pixel_scenario_kwargs(args):
 
 def training_options(args):
     """The options of data_loader/random_sensor.py that are switched on, as HFDSensorSim's arguments."""
-    return {k: True for k in ('augment_cubes', 'random_sensor') if getattr(args, k, False)}
+    on = {k: True for k in ('augment_cubes', 'random_sensor') if getattr(args, k, False)}
+    return dict(on, symmetry=args.symmetry) if on.get('augment_cubes') and hasattr(args, 'symmetry') else on
 
 
 def make_datasets(args):
@@ -278,6 +282,8 @@ def check_mode_args(args):
     on = training_options(args)
     if on and args.mode != 'regress_fam':
         raise ValueError(f'{sorted(on)} need --mode regress_fam (the uncond_w modes turn their cubes themselves), got mode={args.mode!r}')
+    if hasattr(args, 'symmetry') and args.mode not in W_TRAINERS and 'augment_cubes' not in on:
+        raise ValueError('--symmetry goes with --augment_cubes or an uncond_w mode')
     if 'random_sensor' in on and pix:
         raise ValueError(f'--random_sensor does not go with --pixel_scenario {pix!r}')
     if (args.mode in XR_MODES) != bool(args.xr_cache):
@@ -305,7 +311,7 @@ def make_trainer(args, device):
     if args.mode in W_TRAINERS:                                       # spec 2026-12-22: the prior file is the Gaussian field
         with np.load(args.prior, allow_pickle=False) as z:
             field = WienerField({k: z[k] for k in ('kind', 'mu', 'C_bins', 'bins')}, device)
-        return W_TRAINERS[args.mode](field, device, DiffusionTrainer(device=device, n_timesteps=N_TIMESTEPS).alpha_bars)
+        return W_TRAINERS[args.mode](field, device, DiffusionTrainer(device=device, n_timesteps=N_TIMESTEPS).alpha_bars, symmetry=getattr(args, 'symmetry', 'square'))
     return DiffusionTrainer(device=device, n_timesteps=N_TIMESTEPS, loss_type=args.loss_type,
                             prediction_type=args.prediction_type, snr_gamma=args.snr_gamma if args.snr_gamma > 0 else None)
 
@@ -343,6 +349,8 @@ def checkpoint_meta(args, sigma_d, prior_s, prior_sha256, extra=None):
     meta = dict(mode=args.mode, d=args.d, base_channels=args.base_channels, prediction_type=args.prediction_type,
                 n_timesteps=N_TIMESTEPS, sigma_d=float(sigma_d), prior_s=float(prior_s), prior_sha256=prior_sha256, args=vars(args),
                 git_head=git_head(), torch=torch.__version__, train_half=int(getattr(args, 'train_half', 0)))
+    if args.mode in W_TRAINERS and hasattr(args, 'symmetry'):
+        meta['symmetry'] = args.symmetry   # of a regressor: from the dataset, below
     split_sha = half_split_sha256(args)
     if split_sha is not None:
         meta['split_sha256'] = split_sha   # which split defined this half regressor's half
@@ -416,6 +424,8 @@ def check_resume_meta(ck, args, sigma_d, prior_sha256, path='<checkpoint>', warn
                    f'(another sensor config)')
     if sensor_sha is not None and meta.get('sensor_device') != getattr(args, 'sensor_device', None):
         bad.append(f'sensor_device: checkpoint {meta.get("sensor_device", "<missing>")!r} vs args {getattr(args, "sensor_device", None)!r}')
+    if args.mode in W_TRAINERS and meta.get('symmetry', 'square') != getattr(args, 'symmetry', 'square'):
+        bad.append(f'symmetry: checkpoint {meta.get("symmetry", "square")!r} vs args {getattr(args, "symmetry", "square")!r}')
     split_sha = half_split_sha256(args)
     if split_sha is not None and 'split_sha256' in meta and meta['split_sha256'] != split_sha:
         bad.append(f'split_sha256: checkpoint {meta["split_sha256"]!r} vs split file {split_sha!r} '
@@ -433,7 +443,7 @@ def check_resume_scenario(ck, train_ds, path='<checkpoint>'):
     """Refuse to resume across --pixel_scenario settings, scale tables, file lists, --augment_cubes or --random_sensor (each absent on both
     sides for every other run)."""
     meta, extra = ck.get('meta') or {}, train_ds.checkpoint_extra() if hasattr(train_ds, 'checkpoint_extra') else {}
-    keys = ('centre', 'scenario_sha', 'train_snr_db', 's_table', 'file_lists', 'augment_cubes', 'random_sensor')
+    keys = ('centre', 'scenario_sha', 'train_snr_db', 's_table', 'file_lists', 'augment_cubes', 'random_sensor') + (('symmetry',) if extra.get('augment_cubes') else ())
     bad = [k for k in keys if meta.get(k) != extra.get(k)]
     if bad:
         raise ValueError(f'checkpoint {path} does not match the current arguments: {bad} differ (another --pixel_scenario, --s_table, '

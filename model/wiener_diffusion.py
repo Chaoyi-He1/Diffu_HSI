@@ -17,6 +17,7 @@ import numpy as np
 import torch
 
 from data_loader.linear_estimate import expand_matrix
+from data_loader.random_sensor import SYMMETRIES
 from data_loader.spatial_mmse import check_spatial
 from model.posterior_draw import dct_matrix
 
@@ -25,6 +26,14 @@ UNCOND = {'sensor': None}
 
 def _v(a, x):
     return a.view(-1, *([1] * (x.dim() - 1)))
+
+
+def turn(x, k, back=False):
+    """The cubes x [B, C, H, H] flipped along H, along W and transposed where k [B, 3] (bool) says so; back: the inverse."""
+    ops = [(0, lambda a: a.flip(2)), (1, lambda a: a.flip(3)), (2, lambda a: a.transpose(2, 3))]
+    for i, f in ops[::-1] if back else ops:
+        x = torch.where(_v(k[:, i], x), f(x), x)
+    return x
 
 
 def _with_mean(trainer, model, D, x_t, t):
@@ -82,12 +91,15 @@ class WienerField:
 
 class WienerDiffusionTrainer:
     """Training interface of DiffusionTrainer (get_loss) for --mode uncond_w. The noise level is log-uniform in s over the VP schedule (step 0
-    itself is never drawn: kept as the first pilot was trained); while training, every cube is flipped / transposed at random (the field is radially symmetric, so its denoiser commutes with that)."""
+    itself is never drawn: kept as the first pilot was trained); while training, every cube is turned at random by one of the images' symmetries (the field is radially symmetric, so its denoiser commutes
+    with that): 'square', all 8, or 'mirror', left-right only."""
 
     prediction_type, loss_type = 'x0', 'l2'
 
-    def __init__(self, field, device, alpha_bars, augment=True):
-        self.field, self.device, self.augment = field, device, augment
+    def __init__(self, field, device, alpha_bars, augment=True, symmetry='square'):
+        if symmetry not in SYMMETRIES:
+            raise ValueError(f'unknown symmetry {symmetry!r}')
+        self.field, self.device, self.augment, self.symmetry = field, device, augment, symmetry
         self.alpha_bars = alpha_bars.double().to(device)
         self.n_timesteps = len(alpha_bars)
         self.s = torch.sqrt((1.0 - self.alpha_bars) / self.alpha_bars)
@@ -110,18 +122,14 @@ class WienerDiffusionTrainer:
         r = model(x_t.float(), dict(sensor=None, x0_hat=c, s_post=e), t)
         return _with_mean(self, model, c.double() + e.double() * r.double(), x_t, t)
 
-    @staticmethod
-    def dihedral(x):
-        """An independent random flip / flip / transpose per cube of [B, C, H, W] with H = W."""
-        k = torch.randint(0, 2, (3, x.shape[0]), device=x.device).bool()
-        x = torch.where(_v(k[0], x), x.flip(2), x)
-        x = torch.where(_v(k[1], x), x.flip(3), x)
-        return torch.where(_v(k[2], x), x.transpose(2, 3), x)
+    def allowed(self, k):
+        """Random bits k [..., 3] -> the turns of this symmetry."""
+        return k.bool() if self.symmetry == 'square' else k.bool() & torch.tensor([False, True, False], device=k.device)
 
     def get_loss(self, model, x_0, cond=None, t=None, *, loss_in_fp32=True):
         x = x_0.float().to(self.device)
         if self.augment and getattr(model, 'training', False):
-            x = self.dihedral(x)
+            x = turn(x, self.allowed(torch.randint(0, 2, (len(x), 3), device=x.device)))
         t = self.draw_t(x.shape[0]) if t is None else t
         ab = self.alpha_bars[t]
         x_t = (_v(torch.sqrt(ab), x) * x.double() + _v(torch.sqrt(1.0 - ab), x) * torch.randn_like(x).double()).float()
@@ -145,8 +153,8 @@ class SpectralWienerTrainer(WienerDiffusionTrainer):
 
     LOW_SHARE, S_SPLIT = 0.7, 1.0
 
-    def __init__(self, field, device, alpha_bars, augment=True):
-        super().__init__(field, device, alpha_bars, augment)
+    def __init__(self, field, device, alpha_bars, augment=True, symmetry='square'):
+        super().__init__(field, device, alpha_bars, augment, symmetry)
         f = field; share = f.count / f.count.sum()
         lam, U = torch.linalg.eigh(torch.einsum('n,nij,nj,nkj->ik', share, f.V, f.w, f.V))
         self.K = int((lam > 1e-8 * lam[-1]).sum())
@@ -187,7 +195,7 @@ class SpectralWienerTrainer(WienerDiffusionTrainer):
     def get_loss(self, model, x_0, cond=None, t=None, *, loss_in_fp32=True):
         x = x_0.float().to(self.device)
         if self.augment and getattr(model, 'training', False):
-            x = self.dihedral(x)
+            x = turn(x, self.allowed(torch.randint(0, 2, (len(x), 3), device=x.device)))
         t = self.draw_t(x.shape[0]) if t is None else t
         ab = self.alpha_bars[t]
         x_t = _v(torch.sqrt(ab), x) * x.double() + _v(torch.sqrt(1.0 - ab), x) * torch.randn_like(x).double()

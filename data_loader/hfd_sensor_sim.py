@@ -13,7 +13,7 @@ from data_loader.HFD_dataset import HFD_data
 from data_loader.linear_estimate import expand_matrix, load_prior
 from data_loader.mixture_mmse import check_mixture, is_mixture, mixture_maps
 from data_loader.mmse import mmse_maps, mmse_maps_general
-from data_loader.random_sensor import RULE, SENSOR_STREAM, TURN_STREAM, draw_sensor, pad_states, posterior_of, turn
+from data_loader.random_sensor import RULE, SENSOR_STREAM, SYMMETRIES, TURN_STREAM, draw_sensor, pad_states, posterior_of, turn
 from data_loader.scenarios import (has_naive, has_pixels, interp_then_mmse, measure_scenario, needs_consts, scenario_R,
                                    scenario_sha, state_indices)
 from data_loader.sensor_config import training_sha
@@ -51,7 +51,8 @@ def interp_s_map(measured, s_table, floor):
 class HFDSensorSim(torch.utils.data.Dataset):
     def __init__(self, data_root, split, config, device='device1', setting=None, prior_path=PRIOR,
                  eval_ratio=0.1, type='Flower', R_override=None, scenario=None, scenario_consts=None,
-                 centre='mmse', s_table=None, augment_cubes=False, random_sensor=False):
+                 centre='mmse', s_table=None, augment_cubes=False, random_sensor=False,
+                 symmetry='square'):
         need = ('seed', 's_floor01', 'snr_floor_db', 'P_y', 'family')
         missing = [k for k in need if k not in config]
         if not missing:
@@ -99,7 +100,9 @@ class HFDSensorSim(torch.utils.data.Dataset):
             raise ValueError('random_sensor needs a spatial prior')
         if random_sensor and (device != RULE['base'] or R_override is not None or scenario is not None):
             raise ValueError(f"random_sensor draws its matrices around {RULE['base']}: no other device ({device!r}), R_override or scenario")
-        self.augment_cubes, self.random_sensor = bool(augment_cubes), bool(random_sensor)
+        if symmetry not in SYMMETRIES or (symmetry != 'square' and not augment_cubes):
+            raise ValueError(f'symmetry {symmetry!r}: one of {SYMMETRIES}, and it belongs to augment_cubes')
+        self.augment_cubes, self.random_sensor, self.symmetry = bool(augment_cubes), bool(random_sensor), symmetry
         self.centre, self.s_table = centre, s_table
         self.data_root, self.prior_path, self.split, self.setting, self.config = \
             data_root, prior_path, split, setting, config
@@ -166,7 +169,7 @@ class HFDSensorSim(torch.utils.data.Dataset):
     def _cube(self, idx):
         """The cube the sensor sees, [H, W, 31] on [0, 1]: turned at random with augment_cubes."""
         x01 = load_cube01(self.img_list[idx])
-        return turn(x01, self._rng(TURN_STREAM, idx)) if self.augment_cubes else x01
+        return turn(x01, self._rng(TURN_STREAM, idx), self.symmetry) if self.augment_cubes else x01
 
     def draw_matrix(self, idx, mode):
         """With random_sensor: (R, kept states) drawn for the item, or None when device 1 reads it (every snapshot item, half of the others)."""
@@ -246,6 +249,8 @@ class HFDSensorSim(torch.utils.data.Dataset):
                          train_snr_db=float(self.setting['snr_db']), s_table=self.s_table)
         if self.augment_cubes:                   # only these runs carry the keys
             extra['augment_cubes'] = True
+            if self.symmetry != 'square':
+                extra['symmetry'] = self.symmetry
         if self.random_sensor:
             extra['random_sensor'] = dict(RULE, partner_sha256=self.partner['sha256'])
         return extra

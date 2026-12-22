@@ -81,8 +81,18 @@ def test_dihedral_commutes_with_the_denoiser(world):
     f, x = world['field'], cubes(world, 3); s = torch.tensor([0.1, 1.0, 5.0])
     for op in (lambda a: a.flip(2), lambda a: a.flip(3), lambda a: a.transpose(2, 3)):
         torch.testing.assert_close(f.denoise(op(x), s), op(f.denoise(x, s)), atol=1e-9, rtol=0)
-    d = WD.WienerDiffusionTrainer.dihedral(x.float())
-    assert d.shape == x.shape and torch.allclose(d.sum((2, 3)), x.float().sum((2, 3)), atol=1e-3)
+
+
+@pytest.mark.parametrize('symmetry', ['square', 'mirror'])
+def test_turns_and_their_inverse(world, symmetry, monkeypatch):
+    f = world['field']; tr = WD.WienerDiffusionTrainer(f, CPU, world['tr'].alpha_bars, symmetry=symmetry); x = cubes(world, 1).expand(200, -1, -1, -1); torch.manual_seed(0)
+    k = tr.allowed(torch.randint(0, 2, (200, 3))); t = WD.turn(x, k); torch.testing.assert_close(WD.turn(t, k, back=True), x, atol=0, rtol=0)
+    group = [op(y) for op in (lambda a: a, lambda a: a.transpose(1, 2)) for y in (x[0], x[0].flip(1), x[0].flip(2), x[0].flip(1).flip(2))]
+    which = {min(range(8), key=lambda j: float((y - group[j]).abs().max())) for y in t}; assert which == (set(range(8)) if symmetry == 'square' else {0, 2})
+    seen = []; monkeypatch.setattr(WD, 'turn', lambda x, k, back=False: seen.append(k) or x); net = torch.nn.Conv2d(64, 64, 1); model = lambda a, c, t: net(a.float()); model.training = True
+    tr.get_loss(model, x[:64].float()); assert len(seen) == 1 and bool(seen[0][:, 1].any()) and bool(seen[0][:, [0, 2]].any()) == (symmetry == 'square')
+    with pytest.raises(ValueError, match='symmetry'):
+        WD.WienerDiffusionTrainer(f, CPU, world['tr'].alpha_bars, symmetry='cube')
 
 
 @pytest.mark.parametrize('sigma,steps', [(0.02, 50), (0.002, 12)])
