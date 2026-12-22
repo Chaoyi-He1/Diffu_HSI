@@ -1,10 +1,11 @@
-# The missing baseline W on the test cubes: Results of part A
+# The missing baseline W on the test cubes: Results of parts A and B
 
 **Spec and pre-registration:** `docs/superpowers/specs/2026-12-21-spatial-linear-baseline-design.md` (2f359de), rulings 1-5 in 8407ae3. Both were committed
 before W was scored on any test cube.
 
 **Report:** `sensor/report__w0_spatial_baseline.json`, written once by the queue at 00:23 UTC on 2026-12-22 from the export of 8407ae3. 74 new records, no failed job.
-Part B (the repaired networks) is still training; its results get their own section or note.
+Part B (the repaired networks, section 11): `sensor/report__w1_repaired_networks.json`, written once at 13:48 UTC on 2026-12-22 from the same export, 40 records, no failed job.
+**Sections 1-10 were written before part B. Where they say that W beats both networks, they mean the original networks.**
 
 **W** is the linear MMSE estimate with a spatial covariance (a Wiener filter): one mean spectrum and one 31 x 31 covariance per radial spatial-frequency bin,
 measured on 3,000 training patches. No network, no tuning. Like D's input and B+, it is given the sensor's response matrix and the noise level.
@@ -146,3 +147,47 @@ Not checked by it: the networks and W were not rerun, and which patches the prio
 
 Hypothesis, not a finding: both contain a per-pixel step. D starts from L, the per-pixel estimate, and has to learn the averaging over neighbours that W has in closed form. B+ starts from noise and is guided by the measurement, but its last
 step treats the error of its draws as independent between pixels, which throws the spatial information of the measurement away. Part B tests it: D_W starts from W, B+f's last step uses an error covariance per spatial frequency. The gate for the oral trainings is one of them beating W on the calibration cubes.
+
+## 11. Part B: the repaired networks
+
+**Starting from W makes the regressor better than W on both datasets, and the diffusion prior with the repaired last step is better than W on flowers.** Mean of the four device-1 SNRs, 50 + 50 test cubes:
+
+| Ratio (below 1: the first is more accurate) | Flowers | HSI-Drive |
+|---|---|---|
+| D_W / W (3 seeds) | **0.924** [0.889, 0.961], 37/50 | **0.802** [0.733, 0.877], 46/50 |
+| B+f / W | **0.959** [0.940, 0.979], 35/50 | 1.020 [0.937, 1.111] undecided, 21/50 |
+| B+f / D_W | 1.038 [1.005, 1.071], D_W better | 1.272 [1.209, 1.338], D_W better |
+| D_W / D | 0.506 [0.452, 0.565] | 0.645 [0.591, 0.704] |
+| B+f / B+ | 0.631 [0.606, 0.658] | 0.717 [0.689, 0.745] |
+
+| RMSE, % | 60 dB | 40 dB | 30 dB | 20 dB | device 2, 30 dB |
+|---|---|---|---|---|---|
+| F: W | 0.66 | 1.05 | 1.46 | 2.12 | 1.73 |
+| F: D_W | 0.66 (undecided) | 1.01 | 1.30 | 1.79 | 1.58 |
+| F: B+f | 0.69 (W better) | 1.04 (undecided) | 1.34 | 1.88 | 1.56 |
+| V: W | 0.72 | 1.16 | 1.50 | 2.04 | 1.59 |
+| V: D_W | 0.65 | 0.93 | 1.17 | 1.50 | 1.28 |
+| V: B+f | 0.83 (W better) | 1.22 (undecided) | 1.50 (undecided) | 1.82 | 1.50 (undecided) |
+
+Without a remark the network is more accurate than W by the rule of section 3 of the spec.
+
+- **The hypothesis of section 10 holds.** Both networks were limited by a per-pixel step. Nothing else was changed: the same network, loss and schedule for D_W, the same trained prior for B+f. Their errors fall to 51-72 % of the originals'.
+- **The gain over W grows with the noise:** from nothing (flowers) or 10 % (HSI-Drive) at 60 dB to 16 % and 27 % at 20 dB.
+- **A changed sensor (device 2, not in training):** D_W still beats W, by 9 % and 19 %. On flowers B+f and D_W are level there (0.989 [0.958, 1.021]); that is the only sensor in part B where the diffusion prior has no deficit against the regressor.
+- **Between the two networks the regressor is ahead** on both datasets, clearly on HSI-Drive. B+f has one training run, so its verdicts are for that run; the 3.8 % on flowers would not survive a seed variance of a few per cent.
+- **Folder P022** (6 flower cubes, training patches in the same folder): D_W / W is 0.76 there and 0.950 [0.917, 0.985] on the other 44; B+f / W 0.87 and 0.972 [0.953, 0.991]. Both verdicts stand on unseen folders, with smaller gains.
+- **Every seed** of D_W beats W on the mean of the four SNRs: 0.930, 0.915, 0.928 on flowers, 0.815, 0.806, 0.784 on HSI-Drive. Leaving out one source image or run moves D_W / W to 0.921-0.934 and 0.789-0.823.
+- **Uncertainty of B+f:** 90 % coverage 0.895-0.917 at all ten settings. Its CRPS is lower than W's where its RMSE is.
+
+**Predictions 8 and 9: neither holds as written.**
+
+8. "D_W beats W on both datasets over the four SNRs, by 2-15 %." It beats W on both, but by 8 % on flowers and 20 % on HSI-Drive. **Fails** (the size on HSI-Drive was underestimated).
+9. "B+f is at least 15 % better than B+ on both datasets and does not beat W on either." The first half holds (37 % and 28 %); on flowers it does beat W, by 4 %. **Fails.**
+
+**Pilot and gate** (`sensor/diag__w1_pilot.json`, calibration cubes, 07:28 UTC): D_W / W 0.954 [0.921, 0.988] and 0.846 [0.812, 0.882], B+f / W 0.979 [0.956, 1.003] and 1.105 [1.060, 1.151]. The gate is open by D_W on both datasets. The oral trainings stay paused by the user's decision;
+their spec has to be revised first, with W and D_W as baselines.
+
+**Check.** I recomputed the six main comparisons and the leave-one-cluster-out ranges from the 40 raw records with separate code: ratios and intervals agree to four digits; all records of a setting hold the same cubes, device and SNR, and the W inside D_W's records equals part A's.
+
+**What follows.** The statement of section 1 is now: a classical spatial filter beats the original networks, and a regressor that starts from it beats the filter. For diffusion the consequence is Phase 5 (`docs/superpowers/specs/2026-12-22-wiener-centred-diffusion-design.md`): a prior centred on W's field
+instead of a repaired last step.

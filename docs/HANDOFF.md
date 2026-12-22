@@ -7,7 +7,7 @@
 
 **2026-12-18 / 12-19 补充：** Phase 3c（带噪声降采样的回归器）、Phase 3d（花 + HSI-Drive 双数据集）和 12-19 的对照实验（联合回归器变差的原因）在 §12，其中两处修正了 §5 的结论。
 
-**2026-12-22 补充（先看这条）：** 之前漏了一个经典基线。补上之后，空间线性估计 W（维纳滤波，不训练网络）在两个数据集上都比扩散和回归准。§0、§5、§9、§12 里“扩散占优”“回归足够”的说法只在两个网络之间成立，不能再当作推荐或论文主张。见 §13。
+**2026-12-22 补充（先看这条）：** 之前漏了一个经典基线。补上之后，空间线性估计 W（维纳滤波，不训练网络）在两个数据集上都比**原来的**扩散和回归准；改从 W 出发的回归器 D_W 又比 W 准 8 %（花）和 20 %（HSI-Drive）。§0、§5、§9、§12 里“扩散占优”“回归足够”的说法只在两个网络之间成立，不能再当作推荐或论文主张。见 §13。
 
 ---
 
@@ -580,7 +580,7 @@ $PY docs/analysis/phase3_page/build_page.py --lang zh
 
 ---
 
-## 13. 2026-12-22 补充：漏掉的经典基线 W，两个网络都输给它
+## 13. 2026-12-22 补充：漏掉的经典基线 W，原来的两个网络都输给它，从它出发的回归器赢它
 
 结果笔记 `docs/superpowers/plans/2026-12-22-spatial-linear-baseline-RESULTS.md`，规格 `docs/superpowers/specs/2026-12-21-spatial-linear-baseline-design.md`。
 
@@ -603,11 +603,22 @@ $PY docs/analysis/phase3_page/build_page.py --lang zh
 - 不确定性：W 的 cov90 平均为 0.90–0.92（单个 cube 在 HSI-Drive 上从 0.33 到 0.99），CRPS 比 B⁺ 低（10 个设置里 9 个，1 个未定）。
 - 限制：白高斯噪声、大小已知、响应矩阵已知，全是仿真。Phase 3b 的五种非高斯噪声没有给 W 评分。
 
+**修好的两个网络（12-22 下午，测试 cube，预注册，结果笔记 §11）。** D_W：回归器改从 W 的后验均值和标准差出发，网络和训练配方不变，两个数据集各 3 个种子。B⁺f：B⁺ 的最后一步改用按空间频率分的误差协方差，先验不重训。
+数是误差之比，四个信噪比平均，小于 1 表示前者更准：
+
+| | D_W ÷ W | B⁺f ÷ W | B⁺f ÷ D_W |
+|---|---|---|---|
+| 花 | **0.92**（0.89–0.96） | **0.96**（0.94–0.98） | 1.04（1.00–1.07），D_W 更准 |
+| HSI-Drive | **0.80**（0.73–0.88） | 1.02（0.94–1.11），未定 | 1.27（1.21–1.34），D_W 更准 |
+
+- 所以 W 只赢原来的两个网络；从 W 出发的回归器比 W 准，噪声越大领先越多（60 dB 时 0–10 %，20 dB 时 16–27 %）。原来的弱点确实在逐像素的那一步。
+- 换到设备 2（训练没见过），D_W 仍比 W 准 9 % 和 19 %；花上 B⁺f 和 D_W 打平（0.99）。
+- 预测 8、9 都没有完全说中：D_W 在 HSI-Drive 上赢 20 %（预测 2–15 %），B⁺f 在花上赢了 W（预测不赢）。
+
 **接下来。**
 
-1. **修两个网络（在跑）。** D_W：回归器改从 W 的后验均值和标准差出发（两个数据集 × 种子 42、43、44）。B⁺f：B⁺ 的最后一步改用按空间频率分的误差协方差，先验不重训。
-   先在校准 cube 上做 pilot（`sensor/diag__w1_pilot.json`），再在测试 cube 上评一次（`sensor/report__w1_repaired_networks.json`）。
-2. **口腔数据集（Phase 4）暂停。** 只有当修好的网络至少在一个数据集的校准 cube 上赢过 W，才先修订规格再训练；否则方向由用户决定。
+1. **Phase 5（在跑）：以 W 的高斯场为中心的扩散先验 B_W**，规格 `docs/superpowers/specs/2026-12-22-wiener-centred-diffusion-design.md`（裁定 1–11 在第 8 节）。先在校准 cube 上做一次性的 pilot（`sensor/diag__p5_pilot.json`），用户看过并同意后才开始第 4 节的正式训练。
+2. **口腔数据集（Phase 4）暂停。** pilot 的门已经打开（D_W 在两个数据集的校准 cube 上都赢 W），但用户叫停在先；要继续，先修订规格，把 W 和 D_W 加进基线。
 3. 如果要找网络有用的地方，只有两处有迹象，都没有确立：只剩 5 个状态、40 dB（两个网络误差低 13–15 %，未定；20 dB 上没有这个迹象），以及专门训练的回归器做空间降采样（低 3–9 %，各一次训练）。
 
 | 内容 | 位置 |
@@ -617,4 +628,4 @@ $PY docs/analysis/phase3_page/build_page.py --lang zh
 | 比较与队列 | `scripts/sensor/compare_spatial_baseline.py --part a`（或 `b`），`scripts/sensor/queue_spatial_baseline.py --parts a`（或 `b`） |
 | 频率核（B⁺f） | `scripts/sensor/fit_frequency_kernel.py`，`model/posterior_draw.py`；核和抽样在 `frequency_kernels/`（只在磁盘上） |
 | pilot | `scripts/sensor/pilot_spatial_repair.py` |
-| 给外行看的结论页 | `docs/conclusion_report.zh.html`，12-22 改了标题和开头，加了三种方法的误差表；下面各节仍是两个网络之间的比较。技术结果页 `docs/phase3cd_results.zh.html` 和 Phase 3 的页面没有加 W |
+| 给外行看的结论页 | `docs/conclusion_report.zh.html`，12-22 改了两次：先加三种方法的误差表，下午又加了修好的两个网络（标题随之改变）；下面各节仍是修之前两个网络之间的比较。技术结果页 `docs/phase3cd_results.zh.html` 和 Phase 3 的页面没有加 W |
