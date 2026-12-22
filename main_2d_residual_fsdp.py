@@ -20,6 +20,9 @@ Phase 3 sensor modes (data_loader/hfd_sensor_sim.py, dict batches, per-epoch mea
 Phase 3c (spec 2026-12-17): --mode regress_fam --pixel_scenario stride_4_30 --s_table <json from
   scripts/sensor/make_pixel_s_table.py> trains a regressor for one spatial down-sampling setting, around the interpolated
   classical estimate instead of the per-pixel MMSE.
+Spec 2026-12-22, the opponents of B_W (data_loader/random_sensor.py): --mode regress_fam --augment_cubes turns the training cubes
+  at random before they are measured; --random_sensor trains one regressor for many response matrices (spatial prior only).
+  The monitoring set never changes.
 Phase 2a (spec 2026-10-22, regressor-centred uncertainty diffusion; the centre cache from scripts/uq/build_xr_cache.py):
   half regressors: --mode regress ... --train_half 1|2 --split_json <split> (the split from scripts/uq/split_halves.py);
   --mode residual_reg --xr_cache <cache dir>: B around the cached regressor centre x_r, target (x - x_r) / sigma_r;
@@ -110,6 +113,12 @@ def get_parser():
                     help="Phase 3: allow --sensor_device other than the config's device_train. Off by default: the "
                          "checkpoint's config sha hashes device_train, not the device actually used, so a model trained "
                          "on another sensor would pass sd_eval's checks and void the zero-shot transfer clause (T3)")
+    # SUPPRESS: absent from args unless given, so args.json and every checkpoint's meta stay as they were without the two options
+    ap.add_argument('--augment_cubes', action='store_true', default=argparse.SUPPRESS,
+                    help='spec 2026-12-22: turn the training cubes at random before they are measured (--mode regress_fam only)')
+    ap.add_argument('--random_sensor', action='store_true', default=argparse.SUPPRESS,
+                    help='D_WR: read half of the sequential training items with a response matrix drawn around device 1 '
+                         '(data_loader/random_sensor.py; --mode regress_fam with a spatial prior only)')
     ap.add_argument('--snr_gamma', type=float, default=5.0, help='min-SNR-gamma loss weighting, <= 0 = off (ignored by --mode regress / varhead)')
     ap.add_argument('--val_every', type=int, default=5, help='loss-only validation on the non-gate validation files every N epochs (0 = never)')
     ap.add_argument('--save_every', type=int, default=10); ap.add_argument('--keep_last', type=int, default=2)
@@ -182,6 +191,11 @@ def pixel_scenario_kwargs(args):
                 s_table=load_s_table(args.s_table))
 
 
+def training_options(args):
+    """The options of data_loader/random_sensor.py that are switched on, as HFDSensorSim's arguments."""
+    return {k: True for k in ('augment_cubes', 'random_sensor') if getattr(args, k, False)}
+
+
 def make_datasets(args):
     """Sensor modes: HFDSensorSim train / val on --sensor_config (val keeps epoch 0: its family draws and noise are fixed,
     so the monitoring loss is comparable across epochs). Legacy modes: HFDResidualData, optionally a half and the XR cache."""
@@ -189,7 +203,7 @@ def make_datasets(args):
         cfg = load_config(args.sensor_config)
         check_train_device(args, cfg)
         kw = pixel_scenario_kwargs(args)
-        train = HFDSensorSim(args.data_root, 'train', cfg, device=args.sensor_device, prior_path=args.prior, **kw)
+        train = HFDSensorSim(args.data_root, 'train', cfg, device=args.sensor_device, prior_path=args.prior, **kw, **training_options(args))
         val = HFDSensorSim(args.data_root, 'test', cfg, device=args.sensor_device, prior_path=args.prior, **kw)
         if getattr(args, 'file_lists', ''):      # Phase 3d: the lists name every training / monitoring file themselves
             check_prior_file(cfg, args.prior)
@@ -261,6 +275,11 @@ def check_mode_args(args):
                          f'(got mode={args.mode!r}, pixel_scenario={pix!r}, s_table={tab!r})')
     if getattr(args, 'file_lists', '') and (args.mode not in SENSOR_MODES or pix):
         raise ValueError(f'--file_lists needs a sensor mode without --pixel_scenario (got mode={args.mode!r}, pixel_scenario={pix!r})')
+    on = training_options(args)
+    if on and args.mode != 'regress_fam':
+        raise ValueError(f'{sorted(on)} need --mode regress_fam (the uncond_w modes turn their cubes themselves), got mode={args.mode!r}')
+    if 'random_sensor' in on and pix:
+        raise ValueError(f'--random_sensor does not go with --pixel_scenario {pix!r}')
     if (args.mode in XR_MODES) != bool(args.xr_cache):
         raise ValueError(f'--xr_cache is required by, and only allowed with, --mode {" / ".join(XR_MODES)} '
                          f'(got mode={args.mode!r}, xr_cache={args.xr_cache!r})')
@@ -411,11 +430,14 @@ def check_resume_meta(ck, args, sigma_d, prior_sha256, path='<checkpoint>', warn
 
 
 def check_resume_scenario(ck, train_ds, path='<checkpoint>'):
-    """Refuse to resume across --pixel_scenario settings or scale tables (absent on both sides for every other run)."""
+    """Refuse to resume across --pixel_scenario settings, scale tables, file lists, --augment_cubes or --random_sensor (each absent on both
+    sides for every other run)."""
     meta, extra = ck.get('meta') or {}, train_ds.checkpoint_extra() if hasattr(train_ds, 'checkpoint_extra') else {}
-    bad = [k for k in ('centre', 'scenario_sha', 'train_snr_db', 's_table', 'file_lists') if meta.get(k) != extra.get(k)]
+    keys = ('centre', 'scenario_sha', 'train_snr_db', 's_table', 'file_lists', 'augment_cubes', 'random_sensor')
+    bad = [k for k in keys if meta.get(k) != extra.get(k)]
     if bad:
-        raise ValueError(f'checkpoint {path} does not match the current arguments: {bad} differ (another --pixel_scenario, --s_table or --file_lists)')
+        raise ValueError(f'checkpoint {path} does not match the current arguments: {bad} differ (another --pixel_scenario, --s_table, '
+                         f'--file_lists, --augment_cubes or --random_sensor)')
 
 
 def restore_training_state(ck, model, optimizer, scheduler, dist_ctx):

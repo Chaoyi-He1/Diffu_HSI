@@ -17,10 +17,11 @@ import torch
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
+from data_loader.field_mixture import FieldMixture, load_field_mixture  # noqa: E402
 from data_loader.hfd_sensor_sim import HFDSensorSim  # noqa: E402
 from data_loader.sensor_config import SENSOR_DIR, load_config  # noqa: E402
 from data_loader.sensor_forward import guidance_operator  # noqa: E402
-from data_loader.warmstart_paths import DATA_ROOT, git_head  # noqa: E402
+from data_loader.warmstart_paths import DATA_ROOT, RESULTS_ROOT, file_sha256, git_head  # noqa: E402
 from model import wiener_diffusion as WD  # noqa: E402
 from model.diffusion_trainer import DiffusionTrainer  # noqa: E402
 from model.residual_wrapper import compose, regress_forward  # noqa: E402
@@ -63,7 +64,7 @@ def score_setting(ds, nets, regressors, field, trainer, mixture, device, batch=1
         m = WD.FieldMeasurement(H, b, B['y'].double().to(device), float(B['sigma'][0])); x0, s = B['x0_hat'].float().to(device), B['s_post'].float().to(device)
         W = WD.wiener(field, m).clamp(-1, 1); add('W', rmse(W, x))
         if mixture is not None:
-            add('W_mix', rmse(mixture.estimate(H, b, m.y + torch.as_tensor(b).to(m.y)[None, :, None, None], float(B['sigma'][0])).clamp(-1, 1), x))
+            add('W_mix', rmse(mixture.estimate(H, b, B['y'].double().to(device), float(B['sigma'][0])).clamp(-1, 1), x))
         for name, net in regressors.items():
             add(name, rmse(compose(x0, s, regress_forward(net, {'sensor': None, 'x0_hat': x0, 's_post': s})), x))
         est, dr = torch.empty_like(x), torch.empty((K, *x.shape), device=device)
@@ -90,7 +91,6 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if os.path.exists(a.out):
         raise FileExistsError(f'{a.out} exists; the pilot is judged once')
-    from data_loader.field_mixture import load_field_mixture  # noqa: E402
     device = torch.device(a.device); torch.backends.cuda.matmul.allow_tf32 = True
     runs = [q.split(':') for q in a.runs]; old = json.load(open(W1))
     res = dict(against_W={}, against_W_mix={}, against_D_W={}, geometric_mean_rmse={}, uncertainty={}, per_cube={}, runs=a.runs, K=K, steps=STEPS)
@@ -102,7 +102,8 @@ def main(argv=None):
         trainer = WD.W_TRAINERS[mode](field, device, DiffusionTrainer(device=device, n_timesteps=1000).alpha_bars)
         nets = [(mask, net, DEV.measure_rho(net, trainer, fs, a.data_root)) for mask, fs in rho_sets(dom, files, a.data_root)]
         regs = {f'D_W:{q[1]}': DEV.load_net(q[1], q[2], device)[0] for q in runs if q[0] == 'DW' + dom}
-        mix, T = load_field_mixture(dom, device), {}
+        mix_path = os.path.join(RESULTS_ROOT, f'field_mixture_{N.DOMS[dom]}.npz'); mix, T = FieldMixture(load_field_mixture(mix_path), device), {}
+        res.setdefault('mixture_sha256', {})[dom] = file_sha256(mix_path)
         for dev, snr in SETTINGS:
             ds = HFDSensorSim(a.data_root, 'test', load_config(cfg), device=dev, setting=dict(mode='sequential', snr_db=float(snr)), prior_path=prior)
             ds.img_list = [os.path.normpath(os.path.join(a.data_root, f)) for f in files]

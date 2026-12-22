@@ -13,6 +13,7 @@ from data_loader.HFD_dataset import HFD_data
 from data_loader.linear_estimate import expand_matrix, load_prior
 from data_loader.mixture_mmse import check_mixture, is_mixture, mixture_maps
 from data_loader.mmse import mmse_maps, mmse_maps_general
+from data_loader.random_sensor import RULE, SENSOR_STREAM, TURN_STREAM, draw_sensor, pad_states, posterior_of, turn
 from data_loader.scenarios import (has_naive, has_pixels, interp_then_mmse, measure_scenario, needs_consts, scenario_R,
                                    scenario_sha, state_indices)
 from data_loader.sensor_config import training_sha
@@ -50,7 +51,7 @@ def interp_s_map(measured, s_table, floor):
 class HFDSensorSim(torch.utils.data.Dataset):
     def __init__(self, data_root, split, config, device='device1', setting=None, prior_path=PRIOR,
                  eval_ratio=0.1, type='Flower', R_override=None, scenario=None, scenario_consts=None,
-                 centre='mmse', s_table=None):
+                 centre='mmse', s_table=None, augment_cubes=False, random_sensor=False):
         need = ('seed', 's_floor01', 'snr_floor_db', 'P_y', 'family')
         missing = [k for k in need if k not in config]
         if not missing:
@@ -91,6 +92,14 @@ class HFDSensorSim(torch.utils.data.Dataset):
             check_spatial(p)
             if centre != 'mmse' or (scenario is not None and scenario['noise']['kind'] != 'gaussian'):
                 raise ValueError('a spatial prior is read only with the MMSE centre and white Gaussian noise')
+        # data_loader/random_sensor.py: two options of a regressor's training items
+        if (augment_cubes or random_sensor) and split != 'train':
+            raise ValueError(f'augment_cubes and random_sensor are for the training split only, got split {split!r}')
+        if random_sensor and not is_spatial(p):
+            raise ValueError('random_sensor needs a spatial prior')
+        if random_sensor and (device != RULE['base'] or R_override is not None or scenario is not None):
+            raise ValueError(f"random_sensor draws its matrices around {RULE['base']}: no other device ({device!r}), R_override or scenario")
+        self.augment_cubes, self.random_sensor = bool(augment_cubes), bool(random_sensor)
         self.centre, self.s_table = centre, s_table
         self.data_root, self.prior_path, self.split, self.setting, self.config = \
             data_root, prior_path, split, setting, config
@@ -103,6 +112,7 @@ class HFDSensorSim(torch.utils.data.Dataset):
         self.R = self.sensor['R'] if R_override is None else R_override
         self.R_sha256 = self.sensor['sha256'] if R_override is None else \
             hashlib.sha256(np.ascontiguousarray(R_override, dtype=np.float64).tobytes()).hexdigest()
+        self.partner = load_sensor(RULE['partner'], data_root) if self.random_sensor else None
         self.state_indices = None                # Phase 3b: the columns of the 30-state R a scenario keeps
         if scenario is not None:
             if scenario.get('states') is not None:
@@ -150,21 +160,39 @@ class HFDSensorSim(torch.utils.data.Dataset):
             snr = float(rng.uniform(f['snr_low_db'], f['snr_high_db']))
         return mode, snr
 
+    def _rng(self, stream, idx):
+        return np.random.default_rng([self.config['seed'] + stream, self.epoch, self.file_key(idx)])
+
+    def _cube(self, idx):
+        """The cube the sensor sees, [H, W, 31] on [0, 1]: turned at random with augment_cubes."""
+        x01 = load_cube01(self.img_list[idx])
+        return turn(x01, self._rng(TURN_STREAM, idx)) if self.augment_cubes else x01
+
+    def draw_matrix(self, idx, mode):
+        """With random_sensor: (R, kept states) drawn for the item, or None when device 1 reads it (every snapshot item, half of the others)."""
+        if not self.random_sensor or mode != 'sequential':
+            return None
+        return draw_sensor(self.R, self.partner['R'], self._rng(SENSOR_STREAM, idx))
+
     def __getitem__(self, idx):
         if self.scenario is not None:
             return self._scenario_item(idx)
-        x01 = load_cube01(self.img_list[idx])
+        x01 = self._cube(idx)
         mode, snr = self.draw_setting(idx)
         sigma = sigma_from_snr(snr, self.P_y)
         rng = np.random.default_rng([self.config['seed'] + 1, self.epoch, self.file_key(idx)])
-        y, mask = measure(x01, self.R, mode, sigma, rng)
+        drawn = self.draw_matrix(idx, mode)
+        y, mask = measure(x01, self.R if drawn is None else drawn[0], mode, sigma, rng)
         snapshot = mode == 'snapshot'
         extra = {}
         if self.mixture:
             x0_hat, s64, w = mixture_maps(y, mask if snapshot else None, self.R, self.prior, sigma, self.A)
             extra['w_mix'] = np.asarray(w, np.float64)
         elif self.spatial:
-            x0_hat, s64 = spatial_maps(self.post, y, mask if snapshot else None, sigma)
+            post = self.post if drawn is None else posterior_of(self.post, drawn[0])
+            x0_hat, s64 = spatial_maps(post, y, mask if snapshot else None, sigma)
+            if drawn is not None:                # the batch keeps its shape; the regressor reads neither y nor mask
+                y, mask = (pad_states(a, drawn[1], self.R.shape[1]) for a in (y, mask))
         else:
             x0_hat, s64 = mmse_maps(y, mask if snapshot else None, self.R, self.prior, sigma, self.A)
         x = ((2.0 * x01 - 1.0) @ self.A.T).astype(np.float32)
@@ -176,7 +204,7 @@ class HFDSensorSim(torch.utils.data.Dataset):
         """The scenario's aware measurement and statistics (mmse_maps_general), plus the naive ones and the pixel flag
         when the scenario has them. The rng is the Phase 3 noise rng (same per-file key); measure_scenario draws the
         pixel pattern from it first, then the noise."""
-        x01 = load_cube01(self.img_list[idx])
+        x01 = self._cube(idx)
         mode, snr = self.draw_setting(idx)
         sigma = sigma_from_snr(snr, self.P_y)
         rng = np.random.default_rng([self.config['seed'] + 1, self.epoch, self.file_key(idx)])
@@ -216,6 +244,10 @@ class HFDSensorSim(torch.utils.data.Dataset):
         if self.centre == 'interp':              # only these runs carry the keys; Phase 3 metas are unchanged
             extra.update(centre='interp', scenario=self.scenario, scenario_sha=scenario_sha(self.scenario),
                          train_snr_db=float(self.setting['snr_db']), s_table=self.s_table)
+        if self.augment_cubes:                   # only these runs carry the keys
+            extra['augment_cubes'] = True
+        if self.random_sensor:
+            extra['random_sensor'] = dict(RULE, partner_sha256=self.partner['sha256'])
         return extra
 
 

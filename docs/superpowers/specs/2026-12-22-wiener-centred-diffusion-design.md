@@ -149,3 +149,11 @@ when the sensor changes; for a fixed sensor a regressor is within 5 % or better"
 **Ruling 7 (fixed before the first score on a calibration cube by this script).** 50 steps, K = 32 (seeds 0-31), rho at 12 levels even in log s from 200 clean monitoring cubes (on HSI-Drive from other recording runs than the scored cubes'),
 estimates of all methods clamped to [-1, 1], zero-network draws with rho = 1. The pilot (`scripts/sensor/pilot_wiener_diffusion.py`) supports no statement about B_W against D_W: B_W has one run there and D_W neither augmentation nor
 a cube-mean part.
+
+**Ruling 8 (the opponents as built, 2026-12-22 06:00 UTC; before the pilot).**
+- W_mix: K = 256 was the most likely on both datasets (232 and 224 components in use). On the development cubes it beats W on HSI-Drive (RMSE / W 0.941 [0.910, 0.973], mean of four SNRs) but **not on flowers** (1.025 [0.998, 1.054]); W stays the
+  classical opponent there and both stay in every table. K = 256 is the edge of the grid; it is not extended.
+- D_WR (`--augment_cubes --random_sensor`, `data_loader/random_sensor.py`) is trained on the kinds of change M3 tests (shifts, gains, fewer states, blends, though with `ph5` and never with device 2). For it M3b is not "a sensor it never saw a relative of" but
+  "one network trained for many sensors"; the text must say so. Its epoch is chosen by the loss on the clean monitoring cubes read under **its own training rule** (fixed draws), because the device-1 loss says nothing about other sensors.
+- Epoch rule for every other network: the lowest loss of its own kind on the clean monitoring cubes (ruling 4), recomputed from the saved checkpoints; no averaging of weights (on the development cubes the average of epochs 91-100 of D_W
+  was within 0.7 % of epoch 100, in both directions).

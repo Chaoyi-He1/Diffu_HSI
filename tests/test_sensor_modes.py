@@ -60,7 +60,7 @@ def test_uncond_tt_uses_time_tokens():
     assert m.state_dict().keys() == u.state_dict().keys()
     m.load_state_dict(u.state_dict(), strict=True)
     assert m(x, {'sensor': None}, t10).shape == (2, 8, 16, 16)
-    assert 'uncond_tt' in RW.MODES and RW.MODES[-1] == 'uncond_tt' and 'uncond_tt' in RW.SENSOR_MODES
+    assert 'uncond_tt' in RW.MODES and RW.MODES[10] == 'uncond_tt' and RW.MODES[11:] == RW.W_MODES and 'uncond_tt' in RW.SENSOR_MODES
     assert 'uncond_tt' not in RW.CENTRED_MODES and 'uncond_tt' not in RW.ONE_CALL_MODES
     assert torch.equal(RW.target_for('uncond_tt', x, None, None), x)
     b = dict(x=torch.zeros(1, 4, 2, 2), y=torch.zeros(1, 3, 2, 2), x0_hat=torch.zeros(1, 4, 2, 2), s_post=torch.full((1, 4, 2, 2), 0.1))
