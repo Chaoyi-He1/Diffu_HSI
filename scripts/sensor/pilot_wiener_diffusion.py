@@ -31,11 +31,13 @@ from scripts.sensor import spatial_records as N  # noqa: E402
 from scripts.sensor.compare_spatial_baseline import MEAN, contrast, geo, over_settings, winner  # noqa: E402
 from scripts.sensor.compare_two_domains import SETTINGS  # noqa: E402
 from scripts.sensor.pilot_spatial_repair import halves, rmse  # noqa: E402
+from scripts.sensor.select_epoch_clean import selected  # noqa: E402
 from scripts.uq_eval import gaussian_metrics, sample_metrics  # noqa: E402
 
 SPEC = 'docs/superpowers/specs/2026-12-22-wiener-centred-diffusion-design.md'
 OUT, W1 = os.path.join(SENSOR_DIR, 'diag__p5_pilot.json'), os.path.join(SENSOR_DIR, 'diag__w1_pilot.json')
 K, STEPS, N_RHO = 32, 50, 200
+B_W = dict(F='uncond_w3_flower_s42_b64', V='uncond_w3_drive_s42_b64'); CUBE_MEAN_SEED = '42'      # the design fixed by ruling 9
 
 
 def rho_sets(dom, files, data_root=DATA_ROOT):
@@ -87,21 +89,21 @@ def gate(res):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--device', default='cuda:0'); ap.add_argument('--out', default=OUT); ap.add_argument('--data_root', default=DATA_ROOT)
-    ap.add_argument('--runs', nargs='+', required=True, help='F:run:epochs V:run:epochs of B_W and DWF:run:epochs / DWV:run:epochs of the regressors, as fixed in the spec')
     a = ap.parse_args(argv)
     if os.path.exists(a.out):
         raise FileExistsError(f'{a.out} exists; the pilot is judged once')
     device = torch.device(a.device); torch.backends.cuda.matmul.allow_tf32 = True
-    runs = [q.split(':') for q in a.runs]; old = json.load(open(W1))
-    res = dict(against_W={}, against_W_mix={}, against_D_W={}, geometric_mean_rmse={}, uncertainty={}, per_cube={}, runs=a.runs, K=K, steps=STEPS)
+    old = json.load(open(W1))
+    res = dict(against_W={}, against_W_mix={}, against_D_W={}, geometric_mean_rmse={}, uncertainty={}, per_cube={}, runs={}, K=K, steps=STEPS)
     for dom in N.DOMS:
         cfg, prior = N.spatial(dom); files = old['per_cube'][dom]['files']
         with np.load(prior, allow_pickle=False) as z:
             field = WD.WienerField({k: z[k] for k in ('kind', 'mu', 'C_bins', 'bins')}, device)
-        (run, ep), = [q[1:] for q in runs if q[0] == dom]; net, mode = DEV.load_net(run, ep, device); net = WD.amp(net)
+        dw = [N.dw_run(dom, s) for s in N.DW_SEEDS]; res['runs'][dom] = {r: selected(r) for r in [B_W[dom]] + dw}
+        net, mode = DEV.load_net(B_W[dom], selected(B_W[dom]), device); net = DEV.prior_net(net, field, dom, CUBE_MEAN_SEED)
         trainer = WD.W_TRAINERS[mode](field, device, DiffusionTrainer(device=device, n_timesteps=1000).alpha_bars)
         nets = [(mask, net, DEV.measure_rho(net, trainer, fs, a.data_root)) for mask, fs in rho_sets(dom, files, a.data_root)]
-        regs = {f'D_W:{q[1]}': DEV.load_net(q[1], q[2], device)[0] for q in runs if q[0] == 'DW' + dom}
+        regs = {f'D_W:{r}': DEV.load_net(r, selected(r), device)[0] for r in dw}
         mix_path = os.path.join(RESULTS_ROOT, f'field_mixture_{N.DOMS[dom]}.npz'); mix, T = FieldMixture(load_field_mixture(mix_path), device), {}
         res.setdefault('mixture_sha256', {})[dom] = file_sha256(mix_path)
         for dev, snr in SETTINGS:

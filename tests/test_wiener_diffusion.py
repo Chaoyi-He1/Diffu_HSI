@@ -73,7 +73,7 @@ def test_the_denoiser_and_its_error(world):
         c, e = tr.centre(x_t, t)
         r = ((x - c) / e) ** 2
         assert abs(float(r.mean()) - 1) < 0.08                          # unit variance: the loss of an untrained network is 1
-    info = tr.get_loss(lambda a, b, c: torch.zeros_like(a), x.float())[1]
+    torch.manual_seed(0); info = tr.get_loss(lambda a, b, c: torch.zeros_like(a), x.float())[1]
     assert abs(float(info['loss']) - 1) < 0.1
 
 
@@ -176,8 +176,8 @@ def test_spectral_inputs_and_loss_have_unit_size(world, spectral):
         torch.testing.assert_close(c, tr.field.denoise(x_t / torch.sqrt(tr.alpha_bars[step]), tr.s[t]), atol=1e-9, rtol=0)
         assert a.shape == x.shape and float(a[:, tr.K:].abs().max()) == 0
         assert float(((a[:, :tr.K] ** 2).mean((0, 2, 3)) - 1).abs().max()) < 0.12
-        info = tr.get_loss(WD.zero_net, x, t=t)[1]
-        assert abs(float(info['loss']) - 1) < 0.08, step                  # an untrained network scores 1.0
+        torch.manual_seed(step); info = tr.get_loss(WD.zero_net, x, t=t)[1]
+        assert abs(float(info['loss']) - 1) < 0.12, step                  # an untrained network scores 1.0; the cube mean alone makes up much of the error at step 800
 
 
 def test_spectral_loss_is_the_relative_squared_error_of_the_denoiser(world, spectral):
