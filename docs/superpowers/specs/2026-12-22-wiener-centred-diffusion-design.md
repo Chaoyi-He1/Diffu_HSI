@@ -224,7 +224,7 @@ Development cubes, RMSE / W, mean of the four device-1 SNRs and device 2: flower
 B_W, D_W, D_WA on both datasets and D_WR on flowers, 27 new trainings, with the cube-mean parts of the same seeds. No run is added or left out later; a training that crashes is resumed or started again with the same seed. Everything else is as in rulings 1 to 12.
 Order: all trainings, arguments checked against the finished run of the same kind (`scripts/sensor/queue_wiener_diffusion.py`); epochs by the rules of rulings 8 and 9; the networks are frozen; then the test cubes are scored once, all from one export; then the report.
 
-**Ruling 14 (are the opponents held back by their own training? 2026-12-22 22:00 UTC; nine of the 27 trainings at epoch 5-12, no test cube scored).** An independent check of the trainings found no mistake, but this: half of a regressor's training readings are snapshot mosaics (`p_snapshot` 0.5, as in every phase), and section 4 never scores a
+**Ruling 14 (are the opponents held back by their own training? 2026-12-22 21:33 UTC; nine of the 27 trainings at epoch 5 or 6, no test cube scored).** An independent check of the trainings found no mistake, but this: half of a regressor's training readings are snapshot mosaics (`p_snapshot` 0.5, as in every phase), and section 4 never scores a
 regressor in snapshot mode. B_W's training involves no reading mode, so the regressors may spend half of their training on something that does not count here.
 
 - *Probe:* D_WA on both datasets and D_WR on flowers are trained once more with seed 42 and `--sequential_only` (the snapshot half becomes sequential at the same noise levels; nothing else changes): `..._augseq_s42_b64`, `..._randseq_s42_b64`.
