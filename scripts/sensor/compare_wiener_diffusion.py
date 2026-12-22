@@ -1,4 +1,4 @@
-"""The report of section 4 of the Wiener-centred diffusion spec (2026-12-22): the statements of rulings 6 and 9 from the records of
+"""The report of section 4 of the Wiener-centred diffusion spec (2026-12-22): the statements of rulings 6, 9 and 10 from the records of
 eval_wiener_diffusion.py, for the datasets on which the pilot opened the gate.
 
     python scripts/sensor/compare_wiener_diffusion.py            # sensor/report__p5_wiener_diffusion.json, written once
@@ -6,18 +6,22 @@ eval_wiener_diffusion.py, for the datasets on which the pilot opened the gate.
 Every comparison is B_W against one opponent: the mean over cubes of log(B_W / opponent), where a cube's value is the mean over the settings of the
 statement and over a method's runs. Its standard error holds the cubes, clustered by paired_stats.source_image, and the variation between the runs of
 each side (compare_spatial_baseline.contrast), with a t interval. better: the 95 % interval lies below 1; worse: above 1; undecided otherwise. The fresh
-cubes decide; the old ones are reported next to them. Records that are missing, there twice or do not fit together are refused.
+cubes decide; the old ones are reported next to them. Records that are missing, there twice or do not fit together are refused, and so are records whose
+code is not that of the commit they state: the report is made in a checkout.
 
 A comparison whose seed variance is pooled over the datasets also holds `own_seeds`, the interval with the runs of its own dataset alone;
-depends_on_seed_variance marks a verdict, or a statement, that would then be another one.
+depends_on_seed_variance marks a verdict (in M4: whether the upper bound is below 1.05), or a statement, that would then be another one.
 
 Where the spec leaves a choice, the reading that is hardest on B_W is taken (readings, copied into the report).
 """
 import argparse
 import collections
 import glob
+import hashlib
 import json
 import os
+import re
+import subprocess
 import sys
 import time
 
@@ -42,6 +46,7 @@ CHANGED = 'mean_of_15_changed_sensors'
 MEANS = {MEAN: tuple(f'device1_{q}' for q in SNRS), CHANGED: ('device2_30',) + N.CLOSED}
 NEAR = ('P031', 'P083', 'P070', 'P054', 'P035')  # ruling 4: recorded within 10 minutes of a listed class
 MARGIN, FEW_STATES, VERDICTS = 1.05, ('states_5_40', 'states_5_20'), ('better', 'worse', 'undecided')
+CRPS = ('M5', 'M6')                              # the statements about the CRPS; the others are about the RMSE
 OWN = 'own_field'                                # the opponent "a Gaussian error field around B_W's own estimate"
 LIMITS = dict(F=('Flowers: unseen classes, one cube each.', 'D_WR was trained on the kinds of change that M3 tests (shifts, gains, fewer states, '
                  'blends, never device 2): it is one network for many sensors.'),
@@ -49,25 +54,35 @@ LIMITS = dict(F=('Flowers: unseen classes, one cube each.', 'D_WR was trained on
 
 
 def readings(doms):
-    """What rulings 6 and 9 fix or leave to the reading that is hardest on B_W, with the numbers of runs as they are."""
+    """What rulings 6, 9 and 10 fix or leave to the reading that is hardest on B_W, with the numbers of runs as they are."""
     df = {d: len(E.SEEDS[d]) - 1 for d in doms}; runs = ', '.join(f'{len(E.SEEDS[d])} on {SAID[d]}' for d in doms)
     if len(doms) == 1:
         first = (f'Runs per method: {runs}. The gate opened on this dataset only: the rows that need the other one (M6 among them) are left out, there is '
                  f"no headline, and a method's seed variance is that of its own runs ({df[doms[0]]} df).",)
     else:
         first = (f'Runs per method: {runs}. Seed variance: per method, pooled over the two datasets on device 1 and device 2 ({sum(df.values())} df); the '
-                 f"interval with the dataset's own runs ({df['F']} and {df['V']} df) is given next to it, and a verdict that depends on the choice is "
-                 f"marked. M3a, M3b, M7, every changed sensor and D_WR exist for flowers only: there a method has the variance of its own runs ({df['F']} df).",)
+                 f"interval with the dataset's own runs ({df['F']} and {df['V']} df) is given next to it (own runs), and a verdict that depends on the choice is "
+                 f"marked (M4: its upper bound crosses {MARGIN}). M3a, M3b, M7, every changed sensor and D_WR exist for flowers only: there a method has the "
+                 f"variance of its own runs ({df['F']} df).",)
+    calls = ', '.join(f"{dict(square=8, mirror=2)[N.SYMMETRY[d]]} on {SAID[d]}" for d in doms)
     return first + (
+        'Every regressor is an opponent twice: bare, and "with the additions B_W has" (+cm in the records). These are the average of its estimate over the '
+        f'symmetries of the dataset (network calls: {calls}), a small network of its own for the mean spectrum of the cube, and factors per frequency bin '
+        'and spectral direction for its correction to W. The factors are fitted on the clean monitoring cubes, read by the sensors it was trained for, and '
+        'not again for a changed sensor.',
         'M4 and M5 are judged per dataset, M5 also per part: (a) against the Gaussian field around the estimate of B_W, (b) against the regressors.',
         'M5: device 1, mean of the four SNRs. "The best regressor" is every regressor: each must be beaten.',
         'M5: the K draws moved to the estimate are 1.6 % too narrow because their own mean is taken out of them; this is corrected (crps_draws). The '
         'Gaussians are clamped to the range like the draws, and centred on the clamped estimate.',
+        'M5 (b) and M6 compare the CRPS of two methods, which contains the difference in accuracy; the RMSE ratio of the same pair (device 1, mean of the '
+        'four SNRs) stands next to it. It is that of single pixels, also in M6: the records hold no accuracy of block means. Only M5 (a), at one estimate, '
+        'is about the description of the error alone.',
         'M6: both block sizes on both datasets, mean of the four SNRs, against W, W_mix and every regressor with its Gaussian error field. The Gaussian '
         'field around the estimate of B_W is reported next to them (not_judged) and decides nothing.',
         'M7: 5 states at 40 dB and 5 states at 20 dB must each hold against every opponent.',
         'M6 and M7 hold only if all their comparisons do, so the p value of a statement is its largest one; Holm over these two, also if M6 is left out.',
-        'The hardest opponent of a statement is the one whose interval reaches highest: it decides whether the statement holds.')
+        'The hardest opponent of a statement is the one whose interval reaches highest: it decides whether the statement holds. The size of a sentence that '
+        'holds is taken from the opponent with the largest ratio, which may be another one; its "at least" is about the estimated ratios and is no bound.')
 
 
 # ----------------------------------------------------------------------------- the statistics
@@ -226,21 +241,23 @@ ROWS = {                                         # {statement: (where, what)}
     'M3a': (CHANGE, 'B_W, trained once and for no sensor, is more accurate than W and W_mix'),
     'M3b': (CHANGE, 'B_W, trained once and for no sensor, is more accurate than every regressor, among them D_WR, one network trained for many sensors'),
     **{f'M4 {d}': (f'{x}, training sensor ({AT})', 'B_W is at most 5 % less accurate than every regressor') for d, x in (('F', 'Flowers'), ('V', SAID['V']))},
-    **{f'M5{part} {d}': (f'{x}, uncertainty ({AT})', 'the draws of B_W describe its error better than ' + what)
+    **{f'M5{part} {d}': (f'{x}, uncertainty ({AT})', 'the draws of B_W ' + what)
        for d, x in (('F', 'Flowers'), ('V', SAID['V']))
-       for part, what in (('a', 'a Gaussian field around the same estimate, scaled to that error'),
-                          ('b', 'a Gaussian field scaled to the error of a regressor describes that one, for every regressor'))},
-    'M6': (f'Secondary, Holm-corrected; both datasets, uncertainty of 8 x 8 and 16 x 16 block means ({AT})',
-           'the draws of B_W describe the error better than W, W_mix and every regressor with a Gaussian field scaled to its error'),
+       for part, what in (('a', 'describe its error better than a Gaussian field around the same estimate, scaled to that error'),
+                          ('b', 'have a lower CRPS than every regressor with a Gaussian field around its estimate, scaled to its error'))},
+    'M6': (f'Secondary, Holm-corrected; both datasets, uncertainty of 8 x 8 and 16 x 16 block means ({AT})', 'the draws of B_W have a lower CRPS than the '
+           'posteriors of W and W_mix and than every regressor with a Gaussian field around its estimate, scaled to its error'),
     'M7': ('Secondary, Holm-corrected; flowers, 5 states at 40 dB and at 20 dB', 'B_W is more accurate than every opponent')}
 HEAD = ('M1', 'M2', 'M3a', 'M3b', 'M4 F', 'M4 V')
 BEST = 'Diffusion is the best choice for this sensor'
 SENSOR_CHANGE = ('On flowers, one diffusion prior is the better choice when the sensor changes, also against one regressor trained for many sensors (D_WR); '
                  'on the training sensor it is at most 5 % less accurate than every regressor, on both datasets')
-RATIOS = ' RMSE of B_W over that of its hardest opponent, 95 % interval in brackets, below 1 where B_W is more accurate.'
-CHANGED_PART = ' Changed sensor, on flowers only: {M3a} (classical methods), {M3b} (regressors, among them D_WR, trained for many sensors).'
-FIXED_PART = ' Training sensor, regressors: {M4 F} on flowers, {M4 V} on HSI-Drive.'
-NUMBERS = {BEST: ' Training sensor, classical methods: {M1} on flowers, {M2} on HSI-Drive.' + FIXED_PART + CHANGED_PART,
+OWN_RUNS = " (own runs: with the seed variance of the dataset's runs alone)"
+RATIOS = (f' RMSE of B_W over that of the opponent whose 95 % interval reaches highest, interval in brackets{OWN_RUNS}, below 1 where B_W is more accurate; '
+          'where another opponent has the larger ratio, it is given too.')
+CHANGED_PART = ' Changed sensor, on flowers only: classical methods, {M3a}; regressors (among them D_WR, trained for many sensors), {M3b}.'
+FIXED_PART = ' Training sensor, regressors: on flowers {M4 F}; on HSI-Drive {M4 V}.'
+NUMBERS = {BEST: ' Training sensor, classical methods: on flowers {M1}; on HSI-Drive {M2}.' + FIXED_PART + CHANGED_PART,
            SENSOR_CHANGE: CHANGED_PART + FIXED_PART}
 
 
@@ -257,68 +274,107 @@ def judge(c):
 
 
 def statements(S, cubes, keep=None):
-    """{statement: dict(holds, depends_on_seed_variance, comparisons)} on one cube set, for the datasets it has."""
-    c, aside = {}, {}
+    """{statement: dict(holds, depends_on_seed_variance, comparisons)} on one cube set, for the datasets it has. rmse_ratio, in a comparison of the CRPS of
+    two methods: their RMSE ratio in the same settings."""
+    c, aside, acc = {}, {}, {}; beside = lambda q, d: {k: dict(e, rmse_ratio=acc[d][k.split()[-1]]['ratio']) for k, e in q.items()}
     for d in S.doms:
-        c[dict(F='M1', V='M2')[d]] = S.rmse(cubes, d, MEAN, CLASSICAL, keep); c[f'M4 {d}'] = S.rmse(cubes, d, MEAN, REGRESSORS[d], keep)
-        q = S.draws(cubes, d, MEAN, keep); c[f'M5a {d}'] = {OWN: q.pop(OWN)}; c[f'M5b {d}'] = q
+        a, b = (S.rmse(cubes, d, MEAN, o, keep) for o in (CLASSICAL, REGRESSORS[d])); acc[d] = {**a, **b}; c[dict(F='M1', V='M2')[d]] = a
+        c[f'M4 {d}'] = {o: dict(e, depends_on_seed_variance=below(e) != below(own(e))) if 'own_seeds' in e else e for o, e in b.items()}
+        q = S.draws(cubes, d, MEAN, keep); c[f'M5a {d}'] = {OWN: q.pop(OWN)}; c[f'M5b {d}'] = beside(q, d)
     if 'F' in S.doms:
         c.update(M3a=S.rmse(cubes, 'F', CHANGED, CLASSICAL, keep), M3b=S.rmse(cubes, 'F', CHANGED, REGRESSORS['F'], keep),
                  M7={f'{s} {o}': e for s in FEW_STATES for o, e in S.rmse(cubes, 'F', s, CLASSICAL + REGRESSORS['F'], keep).items()})
     if len(S.doms) == len(N.DOMS):
-        q = {f'{d} {n}x{n} {o}': e for d in S.doms for n in E.BLOCKS for o, e in S.blocks(cubes, d, MEAN, n, keep).items()}
-        aside = {k: q.pop(k) for k in list(q) if k.endswith(OWN)}; c['M6'] = q
-    here, own = judge(c), judge({k: {o: {**e, **e.get('own_seeds', {})} for o, e in q.items()} for k, q in c.items()})
-    out = {k: dict(here[k], depends_on_seed_variance=here[k]['holds'] != own[k]['holds']) for k in (*ROWS, 'fixed') if k in here}
+        c['M6'] = {}
+        for d in S.doms:
+            q = {f'{d} {n}x{n} {o}': e for n in E.BLOCKS for o, e in S.blocks(cubes, d, MEAN, n, keep).items()}
+            aside.update({k: q.pop(k) for k in list(q) if k.endswith(OWN)}); c['M6'].update(beside(q, d))
+    here, other = judge(c), judge({k: {o: own(e) for o, e in q.items()} for k, q in c.items()})
+    out = {k: dict(here[k], depends_on_seed_variance=here[k]['holds'] != other[k]['holds']) for k in (*ROWS, 'fixed') if k in here}
     for k, q in c.items():
-        out[k]['comparisons'] = q
+        out[k].update({'p_holm_own_seeds': other[k]['p_holm']} if 'p_holm' in here[k] and out[k]['depends_on_seed_variance'] else {}, comparisons=q)
     if aside:
         out['M6']['not_judged'] = aside
     return out
 
 
 def text(holds, say=None, depends=()):
-    """dict(headline, rows): what rulings 6 and 9 allow to be written. holds: {statement or 'fixed': bool}; depends: the ones that the dataset's own seed
-    variance would turn over; say: {statement: dict(size, numbers, hardest, worse: str; runs: [str])} (written). A statement that fails is 'not
-    established'; all that may be added is that B_W is worse, where an interval says so."""
+    """dict(headline, rows): what rulings 6, 9 and 10 allow to be written. holds: {statement or 'fixed': bool}; depends: the ones that the dataset's own
+    seed variance would turn over; say: {statement: dict(size, accuracy, numbers, hardest, worse, holm: str; runs: [str])} (written). A statement
+    that fails is 'not established'; all that may be added is that B_W is worse, where an interval says so."""
     if holds.get('fixed') and not all(v for k, v in holds.items() if k.startswith('M4')):
         raise ValueError('intervals below 1 against every regressor but not below 1.05')
     get = lambda k, what: (say or {}).get(k, {}).get(what, '')
     head = lambda h: None if not all(h.get(k) for k in HEAD) else BEST if h['fixed'] else SENSOR_CHANGE
 
     def row(k):
-        where, what = ROWS[k]; runs = ([f"this would {'not ' if holds[k] else ''}hold"] if k in depends else []) + list(get(k, 'runs'))
+        where, what = ROWS[k]; two = k[:3] in ('M5b', 'M6')
+        worse = 'The CRPS of B_W is higher than that of' if k[:2] in CRPS else 'B_W is less accurate than'
+        runs = ([f"this would {'not ' if holds[k] else ''}hold{get(k, 'holm')}"] if k in depends else []) + list(get(k, 'runs'))
         return (f"{where}: {'' if holds[k] else 'not established that '}{what}{get(k, 'size') if holds[k] else ''}"
-                + (f" ({get(k, 'numbers')})." if get(k, 'numbers') else '.') + (f" B_W is worse than {get(k, 'worse')}." if get(k, 'worse') else '')
+                + (f"; this includes the difference in accuracy{get(k, 'accuracy')}." if two else '.') + (f" {worse} {get(k, 'worse')}." if get(k, 'worse') else '')
+                + (f" {get(k, 'numbers')}." if get(k, 'numbers') else '')
                 + (f" With the seed variance of the dataset's own runs: {'; '.join(runs)}." if runs else ''))
     main, other = head(holds), head({k: v != (k in depends) for k, v in holds.items()}); headline = None
     if main:
         headline = f'{main}.' + (RATIOS + NUMBERS[main].format(**{k: get(k, 'hardest') for k in HEAD}) if say else '')
-        headline += '' if other == main else f" With the seed variance of each dataset's own runs {'the other' if other else 'no'} headline would be written."
+        if other != main:
+            why = '; '.join([f"on {SAID[dict(M1='F', M2='V').get(k, k[-1])]} {x}" for k in HEAD if k in depends for x in get(k, 'runs')]
+                            + list(get('fixed', 'runs') if 'fixed' in depends else ()))
+            headline += (f" With the seed variance of each dataset's own runs {'the other' if other else 'no'} headline would be written"
+                         + (f': {why}.' if why else '.'))
     return dict(headline=headline, rows={k: row(k) for k in ROWS if k in holds})
 
 
 def said(key):
-    """An opponent's key in words: 'F 8x8 D_W+cm' -> 'D_W with its cube-mean part, flowers, 8 x 8 blocks'."""
+    """An opponent's key in words: 'F 8x8 D_W+cm' -> 'D_W with the additions B_W has, flowers, 8 x 8 blocks'."""
     *at, o = key.split()
-    return ', '.join(SAID.get(k, k.replace('+cm', ' with its cube-mean part')) for k in (o, *at))
+    return ', '.join(SAID.get(k, k.replace('+cm', ' with the additions B_W has')) for k in (o, *at))
 
 
 def show(e):
     return f"{e['ratio']:.3f} [{e['ratio_lo']:.3f}, {e['ratio_hi']:.3f}]"
 
 
-def mark(e):
-    """The verdict and interval with the dataset's own runs, if the verdict is another one."""
-    return f"{e['own_seeds']['verdict']}, {show({**e, **e['own_seeds']})}" if e.get('depends_on_seed_variance') else ''
+def own(e):
+    """The comparison with the seed variance of the dataset's own runs."""
+    return {**e, **e.get('own_seeds', {})}
+
+
+def below(e):
+    return e['ratio_hi'] < MARGIN
+
+
+def turned(k, e):
+    """What the dataset's own runs would make of a comparison of statement k, if that is something else. M4 asks for the margin, and for 'worse'."""
+    o, m4 = own(e), k.startswith('M4')
+    if m4 and below(e) != below(o):
+        return f"upper bound {'' if below(o) else 'not '}below {MARGIN}"
+    return o['verdict'] if o['verdict'] != e['verdict'] and (not m4 or 'worse' in (e['verdict'], o['verdict'])) else ''
+
+
+def both(e):
+    """Ratio and interval, and next to them the interval with the dataset's own runs."""
+    return show(e) + (f" (own runs [{own(e)['ratio_lo']:.3f}, {own(e)['ratio_hi']:.3f}])" if 'own_seeds' in e else '')
 
 
 def listed(q):
     """All opponents of a statement, those of one dataset, block size or setting together."""
     at = {}
     for k, e in q.items():
-        *where, o = k.split(); at.setdefault(', '.join(SAID[w] for w in where), []).append(f'{said(o)} {show(e)}')
-    return '; '.join((f'{w}: ' if w else '') + ', '.join(x) for w, x in at.items())
+        *where, o = k.split(); rmse = f", RMSE ratio {e['rmse_ratio']:.3f}" if 'rmse_ratio' in e else ''
+        at.setdefault(', '.join(SAID[w] for w in where), []).append(f'{said(o)}: {both(e)}{rmse}')
+    return '; '.join((f'({w}) ' if w else '') + '; '.join(x) for w, x in at.items())
+
+
+def size(k, q, o):
+    """How much lower the score is, by the opponent o with the largest ratio."""
+    r, what = 100.0 * (q[o]['ratio'] - 1.0), 'the CRPS' if k[:2] in CRPS else 'its RMSE'
+    x = f"{abs(r):.{1 if abs(r) >= 1 else 2}f} % {'lower' if r < 0 else 'higher'}"
+    if len(q) == 1:
+        return f'; on average {what} is {x}'
+    return (f"; on average {what} is at {'least' if r < 0 else 'most'} {x} ({'smallest gain' if r < 0 else 'largest loss'} against {said(o)})"
+            + (', but not every interval lies below 1' if r < 0 and any(e['verdict'] != 'better' for e in q.values()) else ''))
 
 
 def written(st):
@@ -327,13 +383,18 @@ def written(st):
     for k, s in st.items():
         q = s.get('comparisons')
         if q:
-            o, e = max(q.items(), key=lambda x: x[1]['ratio_hi']); r, what = 100.0 * (e['ratio'] - 1.0), 'CRPS' if k[:2] in ('M5', 'M6') else 'RMSE'
-            say[k] = dict(size=f"; its {what} is {abs(r):.{1 if abs(r) >= 1 else 2}f} % {'lower' if r < 0 else 'higher'}"
-                               + (f' than that of the hardest opponent, {said(o)}' if len(q) > 1 else ''),
-                          numbers=f'{what} of B_W over that of ' + listed(q) + (f"; Holm p {s['p_holm']:.2g}" if 'p_holm' in s else '')
-                          + (f"; not judged: {listed(s['not_judged'])}" if 'not_judged' in s else ''),
-                          hardest=f'{show(e)} against {said(o)}', runs=[f'against {said(o)} {mark(e)}' for o, e in q.items() if mark(e)],
-                          worse=', '.join(f'{said(o)} ({show(e)})' for o, e in q.items() if e['verdict'] == 'worse'))
+            top, hard = (max(q, key=lambda o: q[o][x]) for x in ('ratio', 'ratio_hi')); rmse, new = q[top].get('rmse_ratio'), {o: turned(k, e) for o, e in q.items()}
+            pixel, pair = (' per pixel', ' '.join(top.split()[::2])) if k == 'M6' else ('', top)                                  # of M6 without the block size
+            note = OWN_RUNS if any('own_seeds' in e for e in q.values()) else ''
+            say[k] = dict(size=size(k, q, top), accuracy=f' (RMSE ratio{pixel} {rmse:.3f} against {said(pair)})' if rmse else '',
+                          numbers=f"{'CRPS' if k[:2] in CRPS else 'RMSE'} ratio B_W / opponent, 95 % interval in brackets{note}: {listed(q)}"
+                          + (f"; Holm p {s['p_holm']:.2g}" if 'p_holm' in s else '') + (f"; not judged: {listed(s['not_judged'])}" if 'not_judged' in s else ''),
+                          hardest=f'{both(q[hard])} against {said(hard)}' + (f', largest ratio {both(q[top])} against {said(top)}' if top != hard else ''),
+                          worse=', '.join(f'{said(o)} ({show(e)})' for o, e in q.items() if e['verdict'] == 'worse'),
+                          holm=f" (Holm p {s['p_holm_own_seeds']:.2g})" if 'p_holm_own_seeds' in s else '',
+                          runs=[f'against {said(o)}: {x}' for o, x in new.items() if x])
+    say['fixed'] = dict(runs=[f"on {SAID[k[-1]]} against {said(o)}: {own(e)['verdict']}" for k in st if k.startswith('M4')
+                              for o, e in st[k]['comparisons'].items() if (e['verdict'] == 'better') != (own(e)['verdict'] == 'better')])
     return text({k: s['holds'] for k, s in st.items()}, say, {k for k, s in st.items() if s['depends_on_seed_variance']})
 
 
@@ -364,15 +425,25 @@ def report(S, records):
         for d in S.doms:
             for s in E.PRIMARY[d] + E.SECONDARY[d] + ((MEAN, CHANGED) if d == 'F' else (MEAN,)):
                 k = f'{c} {d} {s}'; q = res['comparisons'][k] = S.rmse(c, d, s, ('W',) if s in E.SECONDARY[d] else CLASSICAL + REGRESSORS[d])
-                res['wins_and_losses'][k] = {v: [f'{said(o)} {show(e)}' + (f" (with the dataset's own runs {mark(e)})" if mark(e) else '') for o, e in q.items()
-                                                    if e['verdict'] == v] for v in VERDICTS}
+                res['wins_and_losses'][k] = {v: [f'{said(o)} {show(e)}' + (f" (with the dataset's own runs {turned('', e)}, {show(own(e))})" if turned('', e) else '')
+                                                    for o, e in q.items() if e['verdict'] == v] for v in VERDICTS}
                 if s not in E.SECONDARY[d]:
                     res['run_sd'][k] = S.run_sd(c, d, s)
             for s in E.SCALED + (MEAN,):
-                own = {o: S.against(c, d, s, o, 'crps') for o in CLASSICAL}
                 res['uncertainty'][f'{c} {d} {s}'] = dict(M5=S.draws(c, d, s), M6={f'{n}x{n}': S.blocks(c, d, s, n) for n in E.BLOCKS},
-                                                          crps_of_the_draws_as_they_are=own)
+                                                          crps_of_the_draws_as_they_are={o: S.against(c, d, s, o, 'crps') for o in CLASSICAL})
     return res
+
+
+def check_code(commit, code, repo=REPO):
+    """The code of the records, {path: sha256}, must be that of the commit they state: an export can have been changed after it was made."""
+    git = lambda *a: subprocess.run(['git', '-C', repo, *a], capture_output=True)
+    if not re.fullmatch('[0-9a-f]{7,40}', commit or '') or git('cat-file', '-e', commit + '^{commit}').returncode:
+        raise ValueError(f'the records state the commit {commit}, which {repo} does not know: the report is made in a checkout that holds it')
+    got = {f: git('show', f'{commit}:{f}') for f in code}
+    other = [f for f, r in got.items() if r.returncode or hashlib.sha256(r.stdout).hexdigest() != code[f]]
+    if other:
+        raise ValueError(f'the records were made by other code than that of the commit {commit} that they state: {sorted(other)}')
 
 
 def main(argv=None):
@@ -392,14 +463,14 @@ def main(argv=None):
             named.append((os.path.basename(path)[:-len('.json')], json.load(f)))
     lists = {(c, d): [os.path.relpath(f, a.data_root) for f in E.test_files(c, d, a.data_root)] for c in E.TEST_CUBES for d in doms}
     S = collect(named, lists, doms); recs = [r for _, r in named]; prov = [r['provenance'] for r in recs]
+    head, code = prov[0]['git_head'], {k: v for p in prov for k, v in p['code_sha256'].items()}; check_code(head, code)
     networks = {r['dom']: p['networks_sha256'] for r, p in zip(recs, prov)}
     if networks != {d: frozen_networks(d)[1] for d in doms}:
         raise ValueError('the records were made with another list of frozen networks than the one on disk')
     res = report(S, recs)
     runs = {f"{r['dom']} {r['group']}": {k: p[k] for k in ('checkpoint', 'checkpoint_cm', 'cube_mean', 'mixture') if k in p} for r, p in zip(recs, prov)}
     res.update(readings=readings(doms), limits=[t for d in doms for t in LIMITS[d]] + ['White Gaussian noise of known level and a known response matrix.'],
-               runs=runs, K=E.K, steps=E.STEPS, n_records=len(recs), record_git_head=prov[0]['git_head'],
-               record_code_sha256={k: v for p in prov for k, v in p['code_sha256'].items()}, networks_sha256=networks, spec=SPEC,
+               runs=runs, K=E.K, steps=E.STEPS, n_records=len(recs), record_git_head=head, record_code_sha256=code, networks_sha256=networks, spec=SPEC,
                git_head=git_head(), created=time.strftime('%Y-%m-%dT%H:%M:%S'))
     with open(a.out + '.tmp', 'w') as f:
         json.dump(res, f, indent=1)

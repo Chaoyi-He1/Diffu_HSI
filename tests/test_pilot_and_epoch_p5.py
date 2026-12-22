@@ -53,13 +53,18 @@ def test_the_epoch_rule_takes_the_lowest_loss_once(runs):
     with pytest.raises(FileExistsError):
         SEL.main(runs.args)
     with pytest.raises(FileNotFoundError):
-        SEL.selected('reg', cm=True)
+        SEL.selected('reg', 'x')
+    (runs.tmp / 'other').mkdir(); os.link(runs.tmp / 'reg' / 'epoch_clean.json', runs.tmp / 'other' / 'epoch_clean.json')
+    with pytest.raises(ValueError, match='belongs to reg, not to other'):
+        SEL.selected('other')
 
 
 def test_the_part_takes_the_constant_error_away(runs):
     """The network's error is the same everywhere in a band up to its SD map, so with W's own cube mean put back little of it is left."""
     SEL.main(runs.args); SEL.main(runs.args + ['--with_part']); a, b = (json.load(open(runs.tmp / 'reg' / f)) for f in ('epoch_clean.json', 'epoch_clean_cm.json'))
-    assert SEL.selected('reg', cm=True) == b['epoch'] and b['cube_mean']['sha256'] == file_sha256(str(runs.tmp / 'part_device1_42.pt'))
+    sha = file_sha256(str(runs.tmp / 'part_device1_42.pt')); assert SEL.selected('reg', sha) == b['epoch'] and b['cube_mean']['sha256'] == sha
+    with pytest.raises(ValueError, match='chosen with the cube-mean file'):
+        SEL.selected('reg', 'another part')
     assert b['loss']['3'] - b['loss']['2'] < 0.2 * (a['loss']['3'] - a['loss']['2'])
 
 
@@ -67,7 +72,7 @@ def test_part_means_read_every_item_with_its_own_sensor(runs, data):
     """The untrained part returns W's cube mean, which the data set computes for the drawn sensor on its own."""
     root, cfg, prior, files = data; ds = SEL.HFDSensorSim(root, 'train', load_config(cfg), prior_path=prior, random_sensor=True); ds.img_list = [os.path.join(root, f) for f in files] * 4; seen = set()
     for k in (0, 1, 2):
-        ds.set_epoch(k); b = ds.collate_fn([ds[i] for i in range(4, 12)]); m = SEL.part_means(runs.part, ds, k, 4, b, CPU)
+        ds.set_epoch(k); b = ds.collate_fn([ds[i] for i in range(4, 12)]); m = SEL.part_means(runs.part, ds, 4, b, CPU)
         for i in range(8):
             snap, drawn = bool(b['snapshot'][i]), ds.draw_matrix(4 + i, 'sequential'); seen.add((snap, drawn is None))
             assert torch.isnan(m[i]).all() if snap else torch.allclose(m[i], b['x0_hat'][i].double().mean((1, 2)), atol=1e-5)
