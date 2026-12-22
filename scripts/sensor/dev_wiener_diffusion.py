@@ -113,7 +113,7 @@ def main(argv=None):
     with np.load(prior, allow_pickle=False) as z:
         field = WD.WienerField({k: z[k] for k in ('kind', 'mu', 'C_bins', 'bins')}, dev)
     ab = DiffusionTrainer(device=dev, n_timesteps=1000).alpha_bars
-    trainers = {m: T(field, dev, ab) for m, T in WD.W_TRAINERS.items()}; U = trainers['uncond_w2'].U
+    trainers = {m: T(field, dev, ab) for m, T in WD.W_TRAINERS.items()}; U = trainers['uncond_w3'].U
     nets = []
     for r in a.runs:
         run, ep = r.rsplit(':', 1); net, mode = load_net(run, ep, dev); rho = None
@@ -132,7 +132,7 @@ def main(argv=None):
                 t1 = time.time()
                 with torch.no_grad():
                     if mode in W_MODES:
-                        d = torch.stack([WD.posterior(WD.amp(net), trainers[mode], m, 1, a.steps, rho, first=k, cube0=i, clamp=None)[0] for k in range(a.K)]) - x
+                        d = torch.stack([WD.posterior(WD.amp(net), trainers[mode], m, 1, a.steps, rho, first=k, cubes=range(i, i + len(x)), clamp=None)[0] for k in range(a.K)]) - x
                         mean = d.mean(0); e1 = energies(field, U, mean, mean)       # K draws; then K -> infinity: mean over pairs
                         e2 = {k: np.mean([energies(field, U, p, p)[k] for p in d], 0) for k in e1}
                         e = {k: (a.K * e1[k] - e2[k]) / (a.K - 1) for k in e1} if a.K > 1 else e1

@@ -27,6 +27,11 @@ def _v(a, x):
     return a.view(-1, *([1] * (x.dim() - 1)))
 
 
+def _with_mean(trainer, model, D, x_t, t):
+    cm = getattr(model, 'cube_mean', None)
+    return D if cm is None else cm.replace(trainer, D, x_t, t)
+
+
 class WienerField:
     """The Gaussian field of a spatial prior on the 64-band trainer scale. sigma arguments s are per cube, [B]."""
 
@@ -103,7 +108,7 @@ class WienerDiffusionTrainer:
         """D(x_t), float64."""
         c, e = self.centre(x_t, t)
         r = model(x_t.float(), dict(sensor=None, x0_hat=c, s_post=e), t)
-        return c.double() + e.double() * r.double()
+        return _with_mean(self, model, c.double() + e.double() * r.double(), x_t, t)
 
     @staticmethod
     def dihedral(x):
@@ -128,18 +133,17 @@ class WienerDiffusionTrainer:
 
 
 class SpectralWienerTrainer(WienerDiffusionTrainer):
-    """--mode uncond_w2 (spec 2026-12-22, ruling 1): the same Gaussian denoiser c and the same network, with the network's inputs, output and loss in
-    the K principal spectral directions u_k of the field's pixel covariance, each scaled to its own size:
+    """--mode uncond_w3 (spec 2026-12-22, ruling 2): the same Gaussian denoiser c and the same network, with the network's inputs and output in the K principal
+    spectral directions u_k of the field's pixel covariance, each scaled to its own size:
 
         inputs  U^T (x_t / sqrt(ab) - c) / d_k,   U^T (c - mu) / sqrt(lambda_k),   log(e_k / sqrt(lambda_k)) / 3
         D(x_t) = c + U diag(e_k) net
 
-    lambda_k, e_k^2 and d_k^2 are the variances along u_k of the field, of c's error and of the removed noise, averaged over the frequencies. The loss
-    sums three parts, each 1.0 for an untrained network (so is their weighted mean): the pixel error per direction (half of the weight even over the
-    directions, half by their error energy), and the whitened error of frequency bin 0 (the cube mean) and of bins 1-3. Levels: LOW_SHARE of the draws
-    log-uniform on s below S_SPLIT (50 % of the range), the rest log-uniform above."""
+    lambda_k, e_k^2 and d_k^2 are the variances along u_k of the field, of c's error and of the removed noise, averaged over the frequencies. The loss is
+    |x - D|^2 over its expectation for the field's own denoiser (1.0 = W). Levels: LOW_SHARE of the draws log-uniform on s below S_SPLIT (50 % of the range), the
+    rest log-uniform above. The cube mean, one coefficient in 4096, is left to model/cube_mean.py."""
 
-    LOW_SHARE, S_SPLIT, W_BIN0, W_BINS13 = 0.7, 1.0, 0.2, 0.2
+    LOW_SHARE, S_SPLIT = 0.7, 1.0
 
     def __init__(self, field, device, alpha_bars, augment=True):
         super().__init__(field, device, alpha_bars, augment)
@@ -151,9 +155,7 @@ class SpectralWienerTrainer(WienerDiffusionTrainer):
         s2 = (self.s ** 2)[:, None, None]; tot = f.w[None] + s2
         on_k = lambda g: torch.einsum('nkj,tnj->tk', P, g)
         self.e, self.d = torch.sqrt(on_k(s2 * f.w[None] / tot)), torch.sqrt(on_k(s2 ** 2 / tot))   # [T, K]
-        self.omega = 0.5 / self.K + 0.5 * self.e ** 2 / (self.e ** 2).sum(1, keepdim=True)          # sums to 1
-        self.low = [(f.idx == 0).nonzero()[:, 0], ((f.idx > 0) & (f.idx < 4)).nonzero()[:, 0]]
-        self.live = f.w > 1e-8 * f.w.max(1, keepdim=True).values                          # [nb, r]: the directions a bin has at all
+        self.omega = self.e ** 2 / (self.e ** 2).sum(1, keepdim=True)                      # each direction's share of c's error energy
 
     def draw_t(self, n):
         ls = torch.log(self.s); f = dict(device=self.device, dtype=torch.float64); cut = float(np.log(self.S_SPLIT))
@@ -180,20 +182,7 @@ class SpectralWienerTrainer(WienerDiffusionTrainer):
 
     def denoise(self, model, x_t, t):
         c, a, b, l = self.inputs(x_t, t)
-        return c + torch.einsum('ck,bkhw->bchw', self.U, self.e[t][:, :, None, None] * self._net(model, a, b, l, t).double())
-
-    def parts(self, r, x, c, t):
-        """[B, 3]: the loss parts (pixels, bin 0, bins 1-3) of the output r for the clean cubes x."""
-        e = self.e[t][:, :, None, None]
-        delta = r.double() - self.coords(x.double() - c) / e
-        pix = (self.omega[t] * (delta ** 2).mean((2, 3))).sum(1)
-        f = self.field; z = f.dct(e * delta)                                              # [B, K, HW]: the error's coefficients
-        ev, out = f.error_eig(self.s[t]), [pix]
-        for sel in self.low:
-            b = f.idx[sel]; ok = self.live[b].double()                                    # [n, C]
-            v = torch.einsum('ncj,ck,bkn->bnj', f.V[b], self.U, z[:, :, sel])
-            out.append((v ** 2 / ev[:, b].clamp(min=1e-300) * ok).sum((1, 2)) / ok.sum())
-        return torch.stack(out, 1)
+        return _with_mean(self, model, c + torch.einsum('ck,bkhw->bchw', self.U, self.e[t][:, :, None, None] * self._net(model, a, b, l, t).double()), x_t, t)
 
     def get_loss(self, model, x_0, cond=None, t=None, *, loss_in_fp32=True):
         x = x_0.float().to(self.device)
@@ -204,15 +193,13 @@ class SpectralWienerTrainer(WienerDiffusionTrainer):
         x_t = _v(torch.sqrt(ab), x) * x.double() + _v(torch.sqrt(1.0 - ab), x) * torch.randn_like(x).double()
         with torch.no_grad(), torch.autocast(self.device.type, enabled=False):
             c, a, b, l = self.inputs(x_t, t)
-        r = self._net(model, a, b, l, t)
-        with torch.autocast(self.device.type, enabled=False):
-            parts = self.parts(r.float(), x, c, t)
-            w = torch.tensor([1.0, self.W_BIN0, self.W_BINS13], device=self.device, dtype=torch.float64)
-            per = (parts @ w / w.sum()).float()
-        return per.mean(), dict(loss=per.mean().detach(), per_sample=per.detach(), t=t, parts=parts.detach())
+            target = (self.coords(x.double() - c) / self.e[t][:, :, None, None]).float()
+        r = self._net(model, a, b, l, t).float()
+        per = (self.omega[t].float() * ((r - target) ** 2).mean((2, 3))).sum(1)
+        return per.mean(), dict(loss=per.mean().detach(), per_sample=per.detach(), t=t)
 
 
-W_TRAINERS = dict(uncond_w=WienerDiffusionTrainer, uncond_w2=SpectralWienerTrainer)
+W_TRAINERS = dict(uncond_w=WienerDiffusionTrainer, uncond_w3=SpectralWienerTrainer)
 
 
 # ----------------------------------------------------------------------------- guided sampling
@@ -321,12 +308,14 @@ def wiener(field, meas, **cg):
     return condition(field, meas, field.mu.expand(n, -1, field.H, field.W), field.w[None].expand(n, -1, -1), **cg)
 
 
-def amp(net):
-    """The network under bf16 autocast, as it was trained (5 times faster than float32 on the GPU, output within 1 %)."""
+def amp(net, cube_mean=None):
+    """The network under bf16 autocast, as it was trained (5 times faster than float32 on the GPU, output within 1 %). cube_mean: a model.cube_mean.CubeMean that
+    supplies the frequency bin 0 of the denoiser."""
     def run(x_t, cond, t):
         with torch.autocast(x_t.device.type, dtype=torch.bfloat16):
             r = net(x_t, cond, t)
         return r.float()
+    run.cube_mean = cube_mean
     return run
 
 
@@ -334,13 +323,13 @@ def draw_seed(k, cube):
     return 1_000_003 * int(k) + 7919 * int(cube)
 
 
-def posterior(model, trainer, meas, K, n_steps, rho=None, first=0, cube0=0, batch=64, clamp=(-1.0, 1.0), **cg):
+def posterior(model, trainer, meas, K, n_steps, rho=None, first=0, cubes=None, batch=64, clamp=(-1.0, 1.0), **cg):
     """(point estimate [B, C, H, W], raw draws [K, B, C, H, W] float32). Point estimate: W + mean over the K seeds of (draw with the network - draw with
     the zero network from the same noise). The second draw has mean W exactly, so this has the expectation of the plain mean of the draws and far less
-    noise. cube0: the first cube's index in its dataset (it only enters the seeds). The draws of all cubes are packed into batches of `batch`."""
-    n = len(meas.y); W = wiener(trainer.field, meas, **cg); jobs = [(k, i) for k in range(K) for i in range(n)]; acc = torch.zeros_like(W); out = [None] * len(jobs)
+    noise. cubes: the cubes' indices in their dataset (they only enter the seeds; default 0, 1, ...). The draws of all cubes are packed into batches of `batch`."""
+    n = len(meas.y); cubes = range(n) if cubes is None else [int(c) for c in cubes]; W = wiener(trainer.field, meas, **cg); jobs = [(k, i) for k in range(K) for i in range(n)]; acc = torch.zeros_like(W); out = [None] * len(jobs)
     for a in range(0, len(jobs), batch):
-        job = jobs[a:a + batch]; i = torch.tensor([j[1] for j in job], device=W.device); seeds = [draw_seed(first + k, cube0 + c) for k, c in job]
+        job = jobs[a:a + batch]; i = torch.tensor([j[1] for j in job], device=W.device); seeds = [draw_seed(first + k, cubes[c]) for k, c in job]
         m = meas.take(i); d = sample(model, trainer, m, seeds, n_steps, rho, None, **cg)
         acc.index_add_(0, i, (d - sample(zero_net, trainer, m, seeds, n_steps, None, None, **cg)) / K)
         out[a:a + batch] = list((d if clamp is None else d.clamp(*clamp)).float())

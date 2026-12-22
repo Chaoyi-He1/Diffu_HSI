@@ -38,7 +38,7 @@ class ResidualWrapper(nn.Module):
 
 
 MODES = ('residual', 'standard', 'standard_xhat', 'regress', 'residual_reg', 'varhead',
-         'uncond', 'cond_fam', 'regress_fam', 'varhead_fam', 'uncond_tt', 'uncond_w', 'uncond_w2')
+         'uncond', 'cond_fam', 'regress_fam', 'varhead_fam', 'uncond_tt', 'uncond_w', 'uncond_w3')
 # residual      (B):  input [x_t, x0_hat], target (x - x0_hat) / sigma_d
 # standard      (A):  input  x_t,          target  x
 # standard_xhat (A'): input [x_t, x0_hat], target  x   -- B's inputs with A's target: controls for the spatially
@@ -58,10 +58,10 @@ MODES = ('residual', 'standard', 'standard_xhat', 'regress', 'residual_reg', 'va
 #                     cross-attention context of every block (as in the legacy models), not FiLM alone; target x
 # uncond_w      (spec 2026-12-22): the Wiener-centred unconditional prior (model/wiener_diffusion.py): input [x_t, c, e], c the Gaussian
 #                     field's denoised x_t and e its error SD per band, both made from x_t by the trainer; no measurement; target x
-# uncond_w2     (the same spec, ruling 1): uncond_w with inputs, output and loss in the field's principal spectral directions
+# uncond_w3     (the same spec, ruling 2): uncond_w with the network's inputs and output in the field's principal spectral directions
 XR_MODES = ('residual_reg', 'varhead')                                  # the x0_hat slot holds x_r, ds.sigma_d is sigma_r
 FAM_MODES = ('cond_fam', 'regress_fam', 'varhead_fam')                  # the x0_hat slot holds x̂, the s_post slot s
-W_MODES = ('uncond_w', 'uncond_w2')                                      # Wiener-centred priors
+W_MODES = ('uncond_w', 'uncond_w3')                                      # Wiener-centred priors
 SENSOR_MODES = ('uncond', 'uncond_tt') + W_MODES + FAM_MODES           # no sensor context (uncond_tt: time tokens); dict batches
 CENTRED_MODES = ('residual', 'regress', 'residual_reg', 'varhead') + FAM_MODES   # target (x - centre) / sigma
 ONE_CALL_MODES = ('regress', 'varhead', 'regress_fam', 'varhead_fam')   # one deterministic call at t = REGRESS_T

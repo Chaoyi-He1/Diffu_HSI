@@ -156,7 +156,7 @@ def test_the_point_estimate_is_the_mean_of_the_draws_without_their_noise(world):
     assert dev(est8) < 0.5 * dev(d[:8].double().mean(0))                          # 8 coupled draws are far less noisy than 8 plain ones
 
 
-# ------------------------------------------------------------------------------------------------ uncond_w2
+# ------------------------------------------------------------------------------------------------ uncond_w3
 @pytest.fixture(scope='module')
 def spectral(world):
     return WD.SpectralWienerTrainer(world['field'], CPU, world['tr'].alpha_bars)
@@ -176,15 +176,22 @@ def test_spectral_inputs_and_loss_have_unit_size(world, spectral):
         torch.testing.assert_close(c, tr.field.denoise(x_t / torch.sqrt(tr.alpha_bars[step]), tr.s[t]), atol=1e-9, rtol=0)
         assert a.shape == x.shape and float(a[:, tr.K:].abs().max()) == 0
         assert float(((a[:, :tr.K] ** 2).mean((0, 2, 3)) - 1).abs().max()) < 0.12
-        parts = tr.parts(torch.zeros(600, tr.K, N, N), x, c, t).mean(0)
-        assert float((parts - 1).abs().max()) < 0.12, (step, parts)      # an untrained network scores 1.0 in every part
+        info = tr.get_loss(WD.zero_net, x, t=t)[1]
+        assert abs(float(info['loss']) - 1) < 0.08, step                  # an untrained network scores 1.0
 
 
-def test_spectral_loss_is_zero_for_the_true_residual_and_denoise_agrees(world, spectral):
-    tr, x = spectral, cubes(world, 4).float(); t = torch.tensor([0, 100, 400, 900]); x_t = noisy(tr, x.double(), t)
+def test_spectral_loss_is_the_relative_squared_error_of_the_denoiser(world, spectral):
+    """With any network: loss = |x - D|^2 / E|x - c|^2; with the true residual it is 0 and D is x."""
+    tr, x = spectral, cubes(world, 4).float(); t = torch.tensor([0, 100, 400, 900]); seen = {}
+
+    def net(a, cond, tt):
+        seen['x_t'] = a; return 0.3 * a - 0.1 * cond['x0_hat']
+    torch.manual_seed(3); info = tr.get_loss(net, x, t=t)[1]; torch.manual_seed(3); ab = tr.alpha_bars[t][:, None, None, None]
+    x_t = torch.sqrt(ab) * x.double() + torch.sqrt(1 - ab) * torch.randn_like(x).double()
+    own = torch.einsum('n,bnj->b', tr.field.count, tr.field.error_eig(tr.s[t]))      # E |x - c|^2 summed over the cube
+    torch.testing.assert_close(info['per_sample'].double(), ((x.double() - tr.denoise(net, x_t, t)) ** 2).sum((1, 2, 3)) / own, rtol=2e-3, atol=0)
     c = tr.inputs(x_t, t)[0]; r = tr.coords(x.double() - c) / tr.e[t][:, :, None, None]
     oracle = lambda a, cond, tt: torch.nn.functional.pad(r, (0, 0, 0, 0, 0, 64 - tr.K))
-    assert float(tr.parts(r, x, c, t).max()) < 1e-9
     assert float((tr.denoise(oracle, x_t, t) - x).abs().max()) < 1e-3   # the K directions hold everything the field knows
     torch.testing.assert_close(tr.denoise(WD.zero_net, x_t, t), c)
 
@@ -196,11 +203,21 @@ def test_spectral_levels_cover_step_zero(spectral):
 
 def test_spectral_training_step(world):
     from model.residual_wrapper import SENSOR_MODES, build_residual_model
-    assert 'uncond_w2' in SENSOR_MODES
+    assert 'uncond_w3' in SENSOR_MODES
     bins = SM.radial_bins(16, 16); p = dict(world['prior'], bins=bins, C_bins=np.stack([world['prior']['C_bins'][min(b, 3)] for b in range(bins.max() + 1)]))
-    tr = WD.SpectralWienerTrainer(WD.WienerField(p, CPU), CPU, world['tr'].alpha_bars); m = build_residual_model('uncond_w2', 8)
+    tr = WD.SpectralWienerTrainer(WD.WienerField(p, CPU), CPU, world['tr'].alpha_bars); m = build_residual_model('uncond_w3', 8)
     loss, info = tr.get_loss(m, torch.randn(2, 64, 16, 16) * 0.1); loss.backward()
-    assert torch.isfinite(loss) and info['parts'].shape == (2, 3) and all(torch.isfinite(q.grad).all() for q in m.parameters() if q.grad is not None)
+    assert torch.isfinite(loss) and all(torch.isfinite(q.grad).all() for q in m.parameters() if q.grad is not None)
+
+
+def test_the_cube_mean_part_is_used_by_both_trainers(world, spectral):
+    from model.cube_mean import CubeMean
+    cm = CubeMean(world['field'], 1, 16, 1); torch.nn.init.normal_(cm.nets[0][-1].weight, std=0.2); net = WD.amp(WD.zero_net, cm)
+    x = cubes(world, 2); t = torch.tensor([100, 600])
+    for tr in (world['tr'], spectral):
+        x_t = noisy(tr, x, t); a, b = tr.denoise(net, x_t, t), tr.denoise(WD.zero_net, x_t, t); d = a - b
+        assert float(d.abs().max()) > 1e-3 and float((d - d.mean((2, 3), keepdim=True)).abs().max()) < 1e-7     # only the cube mean moves
+        torch.testing.assert_close(a, cm.replace(tr, b, x_t, t))
 
 
 def test_error_ratio_of_the_field_itself_is_one(world):

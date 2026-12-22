@@ -95,15 +95,18 @@ calibration cubes (same recording runs: HSI-Drive has no others). Half of the cl
 fixed, it is written here, and the pilot of section 3 scores it **once** on the calibration cubes. This replaces the "one revision after the pilot": after the pilot nothing is revised.
 D_W is scored on the same development cubes, so every comparison made on the way is on record in `Diffu_results/logs_p5/dev/dev.jsonl`.
 
-**Ruling 2 (version 2 of the network's coordinates, `--mode uncond_w2`).** Confirmed on the development cubes at epoch 53-54 (60 dB): version 1 improves the four strongest spectral directions, leaves directions
-9 and up at 0.96-1.02 of W's error energy, and does not improve the cube mean (frequency bin 0: 1.01-1.10), although directions 5 and up hold most and bin 0 holds 22-38 % of W's error energy. Cause: the
-loss is scaled per band, where the strong directions dominate, and bin 0 is one coefficient in 4096. Version 2 is the same prior, denoiser formula, network and training set with
+**Ruling 2 (versions 2 and 3 of the network's coordinates, and a separate cube mean).** Measured on the development cubes (epoch 53-55): version 1 improves the four strongest spectral directions, leaves directions
+9 and up at 0.94-1.02 of W's error energy, and does not improve the cube mean (frequency bin 0: 0.95-1.10), which holds 22-38 % of W's error energy and is one coefficient in 4096 of the loss.
 
-- inputs, output and loss in the field's principal spectral directions, each scaled to its own size (31 on flowers, 25 on HSI-Drive); the noise-carrying input is x_t / sqrt(ab) - c instead of x_t;
-- loss = pixel error (direction weights: half even, half by error energy) + 0.2 x whitened error of bin 0 + 0.2 x that of bins 1-3, divided by 1.4, so 1.0 is still W; the minimiser is still the conditional mean;
-- 70 % of the noise levels log-uniform below 50 % of the range, 30 % above; step 0 is now drawn.
+- *Version 2* (`uncond_w2`, commit 51228d7): network coordinates in the field's principal spectral directions, half of the loss weight even over the directions, extra loss terms on bins 0-3. It learned more slowly than
+  version 1 (denoiser error energy over the field's at 15 % noise, HSI-Drive, epoch 2: 0.77 against 0.65) and was stopped after 6 epochs. Short runs of 1 to 3 epochs separated the causes: the even weights and the extra terms slow it
+  down, the coordinates speed it up (epoch 2: 0.49; version 1 needs 5 epochs for 0.47). A learning rate of 3e-4 was worse than 1e-4.
+- *Version 3* (`uncond_w3`), adopted for the next trainings: version 2's coordinates; the loss is |x - D|^2 over its expectation for the field (1.0 = W); 70 % of the noise levels log-uniform below 50 % of the range,
+  30 % above; step 0 is drawn. Inputs: the removed noise x_t / sqrt(ab) - c, the estimate c - mu and the error SD, each scaled to its own size along each direction.
+- *The cube mean* is learned by its own small network (`model/cube_mean.py`, `scripts/sensor/train_cube_mean.py`): the same unconditional denoising problem restricted to frequency bin 0, trained on the same 9,000 patches in
+  minutes, 4 networks averaged, with the other noisy coefficients (i, j < 4) as context. It replaces bin 0 of D(x_t); rho is measured on the result. The whole stays one unconditional prior that knows no sensor.
 
-It is adopted if its mean log RMSE / W over the five development settings and both datasets is below version 1's at the same epoch rule; both are reported.
+Version 3 is adopted for the pilot if its mean log RMSE / W over the five development settings and both datasets is below version 1's, both with the cube-mean network. Both are reported.
 
 **Ruling 3 (sampler).** The deterministic path returned draws that were too narrow (SD 0.87-0.95 of W's posterior with an untrained network, from 60 to 20 dB), so "exact draws" in section 2 was wrong. Now x_0 is drawn
 from N(D, rho E) given the reading at every step, x_prev from the exact q(x_prev | x_t, x_0), and the last x_0 is returned: with an untrained network the draws have W's posterior mean and covariance at any number of
