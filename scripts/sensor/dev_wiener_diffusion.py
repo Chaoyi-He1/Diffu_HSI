@@ -4,7 +4,7 @@ No calibration cube, and on flowers no cube that shares a source image with a ca
 (HSI-Drive: recording run): rho is measured on one half, the reconstruction is scored on the other. Every design choice is made on these numbers; one
 json line per run, epoch and setting is appended to --out.
 
-    python scripts/sensor/dev_wiener_diffusion.py --dom F --runs uncond_w_flower_s42_b64:50 regress_fam_l1_flower_spatial_s42_b64:50 --device cuda:2 --out dev.jsonl
+    python scripts/sensor/dev_wiener_diffusion.py --dom F --runs uncond_w3_flower_s42_b64:50@42 regress_fam_l1_flower_spatial_s42_b64:50 --device cuda:2 --out dev.jsonl
 """
 import argparse
 import json
@@ -71,6 +71,13 @@ def load_net(run, epoch, device):
     return m.float().to(device).eval(), ck['meta']['mode']
 
 
+def prior_net(net, field, dom, seed=''):
+    """The image network under bf16, with the cube-mean networks of `seed` (train_cube_mean.py) if one is given."""
+    from model.cube_mean import CubeMean
+    path = os.path.join(RESULTS_ROOT, 'cube_mean', f'cube_mean_{N.DOMS[dom]}_s{seed}.pt')
+    return WD.amp(net, CubeMean.load(field, torch.load(path, map_location='cpu', weights_only=False)) if seed else None)
+
+
 def rho_steps(trainer, n=RHO_LEVELS):
     return sorted(set(torch.searchsorted(torch.log(trainer.s), torch.linspace(float(trainer.s[0].log()), float(trainer.s[-1].log()), n, dtype=torch.float64,
                                                                              device=trainer.s.device)).clamp(max=trainer.n_timesteps - 1).tolist()))
@@ -99,7 +106,7 @@ def energies(field, U, a, b):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--dom', required=True, choices=('F', 'V')); ap.add_argument('--runs', nargs='+', required=True, help='run:epoch or run:first-last (averaged weights)')
+    ap.add_argument('--dom', required=True, choices=('F', 'V')); ap.add_argument('--runs', nargs='+', required=True, help='run:epoch or run:first-last (averaged weights); @seed adds the cube-mean networks of that seed')
     ap.add_argument('--device', default='cuda:0'); ap.add_argument('--out', required=True); ap.add_argument('--data_root', default=DATA_ROOT)
     ap.add_argument('--n_dev', type=int, default=64); ap.add_argument('--n_rho', type=int, default=96); ap.add_argument('--K', type=int, default=4)
     ap.add_argument('--steps', type=int, default=50); ap.add_argument('--batch', type=int, default=64)
@@ -116,9 +123,12 @@ def main(argv=None):
     trainers = {m: T(field, dev, ab) for m, T in WD.W_TRAINERS.items()}; U = trainers['uncond_w3'].U
     nets = []
     for r in a.runs:
-        run, ep = r.rsplit(':', 1); net, mode = load_net(run, ep, dev); rho = None
+        run, ep = r.rsplit(':', 1); ep, _, cm = ep.partition('@'); net, mode = load_net(run, ep, dev); rho = None
+        if mode in W_MODES:
+            net = prior_net(net, field, a.dom, cm)
         if mode in W_MODES and a.rho == 'measured':
-            rho = measure_rho(WD.amp(net), trainers[mode], rho_files, a.data_root)
+            rho = measure_rho(net, trainers[mode], rho_files, a.data_root)
+        run += '@' + cm if cm else ''
         nets.append((run, ep, net, mode, rho))
     for st in a.settings:
         device, snr = st.split(':')
@@ -132,7 +142,7 @@ def main(argv=None):
                 t1 = time.time()
                 with torch.no_grad():
                     if mode in W_MODES:
-                        d = torch.stack([WD.posterior(WD.amp(net), trainers[mode], m, 1, a.steps, rho, first=k, cubes=range(i, i + len(x)), clamp=None)[0] for k in range(a.K)]) - x
+                        d = torch.stack([WD.posterior(net, trainers[mode], m, 1, a.steps, rho, first=k, cubes=range(i, i + len(x)), clamp=None)[0] for k in range(a.K)]) - x
                         mean = d.mean(0); e1 = energies(field, U, mean, mean)       # K draws; then K -> infinity: mean over pairs
                         e2 = {k: np.mean([energies(field, U, p, p)[k] for p in d], 0) for k in e1}
                         e = {k: (a.K * e1[k] - e2[k]) / (a.K - 1) for k in e1} if a.K > 1 else e1

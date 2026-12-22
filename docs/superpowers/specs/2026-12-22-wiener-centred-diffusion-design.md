@@ -112,3 +112,40 @@ Version 3 is adopted for the pilot if its mean log RMSE / W over the five develo
 from N(D, rho E) given the reading at every step, x_prev from the exact q(x_prev | x_t, x_0), and the last x_0 is returned: with an untrained network the draws have W's posterior mean and covariance at any number of
 steps (tested on both real fields). The zero-network draw of the point estimate uses the same noise, rho = 1. The estimate targets the sampler's mean; x_0 | x_t is still approximated by a Gaussian, so a network that
 is better than its B_W result shows is possible. Conjugate gradients: tolerance 1e-5, up to 20000 iterations (500 failed at 60 and 40 dB in snapshot mode).
+
+**Ruling 4 (fresh test cubes).** Every source image of the 50 flower test cubes also has patches in the monitoring set that chooses epochs, and both test sets have been compared since Phase 3. Section 4 is therefore judged on
+**fresh cubes** (`scripts/sensor/make_fresh_test_cubes.py`, `sensor/lists_fresh_test.json`, list sha256 a4aa87fc...): 76 flower cubes, one from each of the classes P025-P100 that no list contained before, and 100 unlisted patches of
+the 12 HSI-Drive test runs that share no pixel with an old test patch. No flower network may be trained on P025-P100. The old 50 + 50 cubes are scored too and reported next to them; they decide nothing.
+Limits: the flower result is about unseen classes; five of them (P031, P083, P070, P054, P035) were recorded within 10 minutes of a listed class, so M1 and M3 are also given without them; HSI-Drive has no unused run, the
+12 runs were seen before and remain 12 clusters. This choice was made for cleanliness, but it is expected to help methods that carry over to unseen classes, and D_W is known to do that less well.
+
+**Ruling 5 (opponents).** A statement about "the classical method" must hold against **W and W_mix**, a mixture of K stationary Gaussian fields fitted without a network on the same 9,000 patches
+(`data_loader/field_mixture.py`; K from {1, 32, 128, 256} by the likelihood of readings of monitoring cubes). A statement about "the regressor" must hold against **each** of
+- D_W: the three runs of the spatial-baseline spec;
+- D_WA: trained like D_W with the cubes flipped and transposed before the measurement (B_W has that augmentation), 3 seeds per dataset;
+- D_WR (flowers): D_WA trained on random sensors instead of one: half of the sequential items use device 1, the others device 1 blended with the measured response `ph5` at a uniform weight, shifted by -4 to 4 bands, with state gains
+  exp(0.3 n) and 5 to 30 random states. Device 2 is never used in training. 3 seeds;
+- each of them also **with a cube-mean part** of its own: a small network that regresses the cube mean from W's estimate of it, on the regressor's own sensors. B_W has such a part, and D_W is worst exactly there
+  (bin 0 on flowers: 1.3-1.9 of W's error energy).
+
+**Ruling 6 (statements; this replaces the table and the paragraph "What may be written" of section 4).** Fresh cubes, mean log ratio per cube, clustered, with seed variance (pooled over the two datasets per method). Each comparison is
+reported as better / worse / undecided with ratio and interval.
+
+| | Statement | Holds if |
+|---|---|---|
+| M1 | B_W beats W and W_mix on flowers, device 1, mean of four SNRs | both intervals below 1 |
+| M2 | the same on HSI-Drive | both intervals below 1 |
+| M3a | B_W beats W and W_mix when the sensor changes: flowers, mean over device 2 and the 14 changed sensors | both intervals below 1 |
+| M3b | B_W beats every regressor of ruling 5 there | every interval below 1 |
+| M4 | on the training sensor B_W is at most 5 % worse than every regressor, both datasets, mean of four SNRs | every upper bound below 1.05 |
+| M5 | at the same point estimate, B_W's draws describe the error better: fair CRPS of the 32 draws, moved to B_W's point estimate, against a Gaussian around that estimate with (a) the field's posterior covariance scaled per frequency bin to B_W's own error energy on the cubes that measure rho, (b) the best regressor with the same kind of Gaussian error field | (a), (b): intervals below 1, both datasets |
+
+Secondary, Holm-corrected over the two, in no headline: M6, 8 x 8 and 16 x 16 block means (CRPS, joint posteriors, against W, W_mix and the best regressor with a Gaussian error field); M7, 5 states at 40 and 20 dB, flowers (RMSE against all).
+
+Text: "diffusion is the best choice for this sensor" needs M1, M2, M3a, M3b **and** intervals below 1 against every regressor on the training sensor on both datasets. With M1-M4 but not that: "one diffusion prior is the better choice
+when the sensor changes; for a fixed sensor a regressor is within 5 % or better", with the numbers. Otherwise each row gives only its own sentence, for its own dataset; the changed-sensor sentences are about flowers only. A statement that fails is
+"not established", never "as good". No seed, epoch or cube is added after the first record of section 4 exists. Every table has a column with network calls and seconds per cube (W: none; a regressor: 1 call; B_W: 32 x 50).
+
+**Ruling 7 (fixed before the first score on a calibration cube by this script).** 50 steps, K = 32 (seeds 0-31), rho at 12 levels even in log s from 200 clean monitoring cubes (on HSI-Drive from other recording runs than the scored cubes'),
+estimates of all methods clamped to [-1, 1], zero-network draws with rho = 1. The pilot (`scripts/sensor/pilot_wiener_diffusion.py`) supports no statement about B_W against D_W: B_W has one run there and D_W neither augmentation nor
+a cube-mean part.
