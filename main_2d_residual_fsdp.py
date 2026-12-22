@@ -68,6 +68,7 @@ from model.regression_trainer import RegressionTrainer  # noqa: E402
 from model.residual_wrapper import (MODES, ONE_CALL_MODES, SENSOR_MODES, XR_MODES, batch_to_cond,  # noqa: E402
                                     build_residual_model, target_for)
 from model.varhead_trainer import VarheadTrainer  # noqa: E402
+from model.wiener_diffusion import WienerDiffusionTrainer, WienerField  # noqa: E402
 from scripts.uq.split_halves import read_split  # noqa: E402
 
 N_TIMESTEPS = 1000
@@ -252,6 +253,8 @@ def check_mode_args(args):
                          f'(got mode={args.mode!r}, sensor_config={getattr(args, "sensor_config", "")!r})')
     if args.mode in SENSOR_MODES and args.d != 1:
         raise ValueError(f'--mode {args.mode} simulates a full-resolution sensor: it needs --ds 1, got --ds {args.d}')
+    if args.mode == 'uncond_w' and (args.prediction_type, args.loss_type) != ('x0', 'l2'):
+        raise ValueError(f'--mode uncond_w needs --prediction_type x0 --loss_type l2 (got {args.prediction_type!r}, {args.loss_type!r})')
     pix, tab = getattr(args, 'pixel_scenario', ''), getattr(args, 's_table', '')
     if bool(pix) != bool(tab) or (pix and args.mode != 'regress_fam'):
         raise ValueError(f'--pixel_scenario and --s_table go together and need --mode regress_fam '
@@ -280,6 +283,10 @@ def make_trainer(args, device):
         return RegressionTrainer(device=device, loss_type=args.loss_type, n_timesteps=N_TIMESTEPS)
     if args.mode in ('varhead', 'varhead_fam'):
         return VarheadTrainer(device=device, n_timesteps=N_TIMESTEPS)
+    if args.mode == 'uncond_w':                                       # spec 2026-12-22: the prior file is the Gaussian field
+        with np.load(args.prior, allow_pickle=False) as z:
+            field = WienerField({k: z[k] for k in ('kind', 'mu', 'C_bins', 'bins')}, device)
+        return WienerDiffusionTrainer(field, device, DiffusionTrainer(device=device, n_timesteps=N_TIMESTEPS).alpha_bars)
     return DiffusionTrainer(device=device, n_timesteps=N_TIMESTEPS, loss_type=args.loss_type,
                             prediction_type=args.prediction_type, snr_gamma=args.snr_gamma if args.snr_gamma > 0 else None)
 
