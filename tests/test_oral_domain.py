@@ -340,7 +340,7 @@ def _stub(name, out, code='open(sys.argv[1], "w").close()', needs=(), **kw):
 
 
 def test_a_failed_training_is_retried_once_and_only_its_dependents_are_dropped(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(QO.Q, 'free', lambda g: True)
+    monkeypatch.setattr(QO.Q, 'free', lambda *a: True)
     a, b = tmp_path / 'runs' / 'a', tmp_path / 'runs' / 'b'
     monkeypatch.setattr(QO.Q, 'RUNS', str(tmp_path / 'runs'))
     count = "open(sys.argv[1] + '.tries', 'a').write('x'); "
@@ -356,7 +356,7 @@ def test_a_failed_training_is_retried_once_and_only_its_dependents_are_dropped(t
 def test_a_restarted_queue_leaves_a_living_training_alone(tmp_path, monkeypatch):
     import subprocess
     import sys
-    monkeypatch.setattr(QO.Q, 'free', lambda g: True)
+    monkeypatch.setattr(QO.Q, 'free', lambda *a: True)
     run = tmp_path / 'runs' / 'myrun'; run.mkdir(parents=True)
     p = subprocess.Popen([sys.executable, '-c', 'import sys, time; time.sleep(1.5); open(sys.argv[1], "w").write("first")', str(run / 'DONE')])
     (run / 'pid').write_text(str(p.pid))

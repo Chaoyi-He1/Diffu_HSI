@@ -84,9 +84,10 @@ def jobs():
     return J
 
 
-def free(gpu):
+def free(gpu, mine=()):
+    """No compute process on the GPU except those with a pid in `mine`."""
     out = subprocess.run(['nvidia-smi', '--query-compute-apps=pid', '--format=csv,noheader', f'--id={gpu}'], capture_output=True, text=True)
-    return out.returncode == 0 and not out.stdout.strip()
+    return out.returncode == 0 and {int(p) for p in out.stdout.split()} <= set(mine)
 
 
 def list_jobs(todo):
@@ -115,9 +116,10 @@ def blocked(todo, dead):
         out += new; dead |= {j['out'] for j in new}
 
 
-def run_queue(todo, gpus, log_dir, poll=60):
+def run_queue(todo, gpus, log_dir, poll=60, per_gpu=1):
     """Run the jobs whose output does not exist yet; returns the names of the failed ones. A failed training (train=True) is started
-    once more (it resumes from its last checkpoint); its pid file keeps a restarted queue from starting it while it is alive."""
+    once more (it resumes from its last checkpoint); its pid file keeps a restarted queue from starting it while it is alive. per_gpu: how many of its own jobs share a GPU; one with
+    a process of anybody else gets no new job."""
     os.makedirs(log_dir, exist_ok=True)
     env = dict(os.environ, OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1', NUMEXPR_NUM_THREADS='1')
     running, failed, dead, todo = [], [], set(), [j for j in todo if not os.path.exists(j['out'])]
@@ -143,7 +145,8 @@ def run_queue(todo, gpus, log_dir, poll=60):
                 continue
             g = None
             if j.get('gpu', True):
-                g = next((x for x in gpus if x not in [r['g'] for r in running] and free(x)), None)
+                load = [r['g'] for r in running]
+                g = next((x for x in sorted(gpus, key=load.count) if load.count(x) < per_gpu and free(x, [r['proc'].pid for r in running])), None)
                 if g is None:
                     continue
             cmd = [sys.executable] + j['cmd'](g) + ([] if g is None else ['--device', f'cuda:{g}'])

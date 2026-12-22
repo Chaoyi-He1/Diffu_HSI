@@ -73,7 +73,7 @@ from scripts.sensor.train_cube_mean_regressor import regressor_file  # noqa: E40
 from scripts.uq.metrics import Z  # noqa: E402
 
 K, STEPS, K_RHO, BLOCKS = P.K, P.STEPS, 8, (8, 16)
-SEEDS = dict(F=(42, 43, 44), V=(42, 43, 44))     # the runs of every method of a dataset
+SEEDS = dict.fromkeys('FV', (42, 43, 44, 45, 46))          # the runs of every method of a dataset (ruling 13)
 CUBES, TEST_CUBES = ('fresh', 'old', 'clean'), ('fresh', 'old')
 MAIN = tuple(f'{d}_{q}' for d, q in SETTINGS)
 SNAPSHOT = tuple(f'{d}_snapshot_{q}' for d, q in N.SNAPSHOTS)

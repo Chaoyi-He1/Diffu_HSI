@@ -34,6 +34,13 @@ from scripts.uq import metrics as M
 N, L, S, CPU = 16, 31, 6, torch.device('cpu')
 
 
+@pytest.fixture(autouse=True, scope='module')
+def three_runs():
+    """The cases below are written for three runs per method; the spec's number (ruling 13) is checked in test_queue_wiener_diffusion.py."""
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(E, 'SEEDS', dict.fromkeys('FV', (42, 43, 44))); yield
+
+
 @pytest.fixture(autouse=True)
 def no_workers(monkeypatch):
     monkeypatch.setattr(E, 'WORKERS', 0)

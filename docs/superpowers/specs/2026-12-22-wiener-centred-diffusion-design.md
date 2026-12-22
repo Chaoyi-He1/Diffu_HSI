@@ -219,3 +219,7 @@ infinitely many; rho and the factors below from the other half. Scripts and scor
 - calibrated denoiser, random turns, 50 steps, K = 32, clamp [-1, 1].
 
 Development cubes, RMSE / W, mean of the four device-1 SNRs and device 2: flowers 0.833 and 0.779, HSI-Drive 0.779 and 0.767 (0.803 and 0.800 for the network trained with all turns). These cubes chose the design, so the numbers are optimistic. The pilot runs once, from the export of f1e5119; nothing of B_W is revised after it.
+
+**Ruling 13 (the user's decision after the pilot, 2026-12-22 20:50 UTC; no D_WA, D_WR or further B_W run exists).** The pilot opened the gate on both datasets (`docs/superpowers/plans/2026-12-22-wiener-centred-diffusion-RESULTS.md`), and the user chose to go on with **five runs per method**: seeds 42 to 46 for
+B_W, D_W, D_WA on both datasets and D_WR on flowers, 27 new trainings, with the cube-mean parts of the same seeds. No run is added or left out later; a training that crashes is resumed or started again with the same seed. Everything else is as in rulings 1 to 12.
+Order: all trainings, arguments checked against the finished run of the same kind (`scripts/sensor/queue_wiener_diffusion.py`); epochs by the rules of rulings 8 and 9; the networks are frozen; then the test cubes are scored once, all from one export; then the report.

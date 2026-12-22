@@ -24,6 +24,13 @@ FILES = {('fresh', 'F'): [f'MatFlower60/Train/{c}/1_{i}.mat' for i, c in enumera
 METHODS = {d: C.CLASSICAL + ('B_W',) + C.REGRESSORS[d] for d in N.DOMS}
 
 
+@pytest.fixture(autouse=True, scope='module')
+def three_runs():
+    """The cases below are written for three runs per method; the spec's number (ruling 13) is checked in test_queue_wiener_diffusion.py."""
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(E, 'SEEDS', dict.fromkeys('FV', (42, 43, 44))); yield
+
+
 def noise(rng, files, dom, method, settings, run_sd, cluster_sd, cube_sd=0.05):
     """{setting: {seed: [n]}} log scores of one method around 0: a cluster effect and a cube effect that its runs share, a run effect, and noise per
     cube, run and setting."""
