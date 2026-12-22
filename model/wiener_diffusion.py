@@ -36,8 +36,9 @@ class WienerField:
         A = torch.as_tensor(expand_matrix()).to(**f)
         self.mu = (A @ torch.as_tensor(np.asarray(prior['mu'], np.float64)).to(**f))[None, :, None, None]
         S = A @ torch.as_tensor(np.asarray(prior['C_bins'], np.float64)).to(**f) @ A.T
-        w, self.V = torch.linalg.eigh(0.5 * (S + S.transpose(1, 2)))                     # S_b = V diag(w) V^T
-        self.w = w.clamp(min=0.0)                                                        # [nb, C]
+        w, V = torch.linalg.eigh(0.5 * (S + S.transpose(1, 2)))                          # S_b = V diag(w) V^T, ascending
+        r = int((w > 1e-12 * w.amax(1, keepdim=True)).sum(1).max())                      # rank: 31 of the 64 bands, 25 for HSI-Drive
+        self.V, self.w = V[:, :, -r:], w[:, -r:].clamp(min=0.0)                          # [nb, C, r], [nb, r]
         bins = np.asarray(prior['bins']).astype(int)
         self.idx = torch.as_tensor(bins.reshape(-1)).to(device)                          # [HW]
         self.count = torch.bincount(self.idx).double()
@@ -53,13 +54,13 @@ class WienerField:
         return torch.einsum('kp,bckl,lq->bcpq', self.Dh, c.reshape(c.shape[0], c.shape[1], self.H, self.W), self.Dw)
 
     def spectral(self, z, g):
-        """Apply V diag(g) V^T per bin to the coefficients z [B, C, HW]; g [B, nb, C]."""
-        V = self.V[self.idx]                                                             # [HW, C, C]
+        """Apply V diag(g) V^T per bin to the coefficients z [B, C, HW]; g [B, nb, r], or [1, nb, r] for the whole batch."""
+        V = self.V[self.idx]                                                             # [HW, C, r]
         u = torch.einsum('kdc,bdk->bck', V, z) * g[:, self.idx].transpose(1, 2)
         return torch.einsum('kcd,bdk->bck', V, u)
 
     def error_eig(self, s):
-        """Eigenvalues [B, nb, C] of E(s) in the basis V."""
+        """Eigenvalues [B, nb, r] of E(s) in the basis V."""
         s2 = s.double()[:, None, None] ** 2
         return s2 * self.w[None] / (self.w[None] + s2)
 
@@ -152,7 +153,7 @@ class SpectralWienerTrainer(WienerDiffusionTrainer):
         self.e, self.d = torch.sqrt(on_k(s2 * f.w[None] / tot)), torch.sqrt(on_k(s2 ** 2 / tot))   # [T, K]
         self.omega = 0.5 / self.K + 0.5 * self.e ** 2 / (self.e ** 2).sum(1, keepdim=True)          # sums to 1
         self.low = [(f.idx == 0).nonzero()[:, 0], ((f.idx > 0) & (f.idx < 4)).nonzero()[:, 0]]
-        self.live = f.w > 1e-8 * f.w.max(1, keepdim=True).values                          # [nb, C]: the directions a bin has at all
+        self.live = f.w > 1e-8 * f.w.max(1, keepdim=True).values                          # [nb, r]: the directions a bin has at all
 
     def draw_t(self, n):
         ls = torch.log(self.s); f = dict(device=self.device, dtype=torch.float64); cut = float(np.log(self.S_SPLIT))
@@ -227,12 +228,18 @@ class FieldMeasurement:
     def m(self, v):
         return v if self.mask is None else v * self.mask
 
+    def take(self, i):
+        """The measurement of the cubes i (indices, repeats allowed)."""
+        o = object.__new__(FieldMeasurement); o.H, o.sigma2, o.y = self.H, self.sigma2, self.y[i]
+        o.mask = None if self.mask is None else self.mask[i]
+        return o
+
     def resid(self, x):
         return self.m(self.y - torch.einsum('oc,bchw->bohw', self.H, x))
 
 
 def condition(field, meas, x0, g, tol=1e-5, max_iter=20000, noise=None):
-    """The mean of N(x0, P) given the measurement, P = V diag(g) V^T per frequency (g [B, nb, C]); noise: standard normal, added to the reading
+    """The mean of N(x0, P) given the measurement, P = V diag(g) V^T per frequency (g [B or 1, nb, r]); noise: standard normal, added to the reading
     in units of its SD (with x0 perturbed by the prior's covariance the result is a draw from the conditional). Every state of every pixel measured: one
     small system per frequency bin. Otherwise conjugate gradients on (M H P H^T M + sigma^2) a = r, preconditioned by the fully measured
     system scaled to the measured share."""
@@ -291,7 +298,7 @@ def sample(model, trainer, meas, seeds, n_steps, rho=None, clamp=(-1.0, 1.0), **
     x = _noise(shape, gens, trainer.device)                                                # s(T - 1) is above the field's largest SD
     for i, step in enumerate(ts):
         t = torch.full((shape[0],), step, device=trainer.device, dtype=torch.long)
-        g = f.error_eig(trainer.s[t])
+        g = f.error_eig(trainer.s[t[:1]])                                                  # [1, nb, r]: one level for the batch
         if rho is not None:
             g = g * rho[step].to(g)[None, :, None]
         x0 = trainer.denoise(model, x, t) + f.idct(f.spectral(f.dct(_noise(shape, gens, trainer.device)), torch.sqrt(g)))
@@ -314,17 +321,31 @@ def wiener(field, meas, **cg):
     return condition(field, meas, field.mu.expand(n, -1, field.H, field.W), field.w[None].expand(n, -1, -1), **cg)
 
 
-def posterior(model, trainer, meas, K, n_steps, rho=None, first=0, clamp=(-1.0, 1.0), **cg):
-    """(point estimate, [K, B, C, H, W] raw draws). Point estimate: W + mean over the K seeds of (draw with the network - draw with the zero network
-    from the same noise). The second draw has mean W exactly, so this has the expectation of the plain mean of the draws and far less noise."""
-    n = len(meas.y); W = wiener(trainer.field, meas, **cg); d, acc = [], 0.0
-    for k in range(first, first + K):
-        seeds = [1_000_003 * k + 7919 * i for i in range(n)]
-        a = sample(model, trainer, meas, seeds, n_steps, rho, None, **cg)
-        acc = acc + (a - sample(zero_net, trainer, meas, seeds, n_steps, None, None, **cg)) / K
-        d.append(a if clamp is None else a.clamp(*clamp))
+def amp(net):
+    """The network under bf16 autocast, as it was trained (5 times faster than float32 on the GPU, output within 1 %)."""
+    def run(x_t, cond, t):
+        with torch.autocast(x_t.device.type, dtype=torch.bfloat16):
+            r = net(x_t, cond, t)
+        return r.float()
+    return run
+
+
+def draw_seed(k, cube):
+    return 1_000_003 * int(k) + 7919 * int(cube)
+
+
+def posterior(model, trainer, meas, K, n_steps, rho=None, first=0, cube0=0, batch=64, clamp=(-1.0, 1.0), **cg):
+    """(point estimate [B, C, H, W], raw draws [K, B, C, H, W] float32). Point estimate: W + mean over the K seeds of (draw with the network - draw with
+    the zero network from the same noise). The second draw has mean W exactly, so this has the expectation of the plain mean of the draws and far less
+    noise. cube0: the first cube's index in its dataset (it only enters the seeds). The draws of all cubes are packed into batches of `batch`."""
+    n = len(meas.y); W = wiener(trainer.field, meas, **cg); jobs = [(k, i) for k in range(K) for i in range(n)]; acc = torch.zeros_like(W); out = [None] * len(jobs)
+    for a in range(0, len(jobs), batch):
+        job = jobs[a:a + batch]; i = torch.tensor([j[1] for j in job], device=W.device); seeds = [draw_seed(first + k, cube0 + c) for k, c in job]
+        m = meas.take(i); d = sample(model, trainer, m, seeds, n_steps, rho, None, **cg)
+        acc.index_add_(0, i, (d - sample(zero_net, trainer, m, seeds, n_steps, None, None, **cg)) / K)
+        out[a:a + batch] = list((d if clamp is None else d.clamp(*clamp)).float())
     est = W + acc
-    return (est if clamp is None else est.clamp(*clamp)), torch.stack(d)
+    return (est if clamp is None else est.clamp(*clamp)), torch.stack(out).reshape(K, *W.shape)
 
 
 @torch.no_grad()

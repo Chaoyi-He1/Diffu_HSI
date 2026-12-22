@@ -137,10 +137,23 @@ def test_untrained_samples_on_the_real_fields(name, snr, kind):
 
 def test_the_point_estimate_with_an_untrained_network_is_W(world):
     x = cubes(world, 3); y = reading(world, x, 0.01); m = WD.FieldMeasurement(*world['op'], y, 0.01)
-    est, d = WD.posterior(WD.zero_net, world['tr'], m, 2, 10, clamp=None)
+    est, d = WD.posterior(WD.zero_net, world['tr'], m, 3, 10, clamp=None, batch=4)
     torch.testing.assert_close(est, WD.wiener(world['field'], m), atol=1e-9, rtol=0)
-    alone = WD.sample(WD.zero_net, world['tr'], WD.FieldMeasurement(*world['op'], y[2:], 0.01), [7919 * 2], 10, clamp=None)
-    torch.testing.assert_close(alone[0], d[0, 2], atol=1e-9, rtol=0)    # a cube's draw does not depend on its batch
+    assert d.shape == (3, 3, 64, N, N)
+    alone = WD.sample(WD.zero_net, world['tr'], m.take([2]), [WD.draw_seed(1, 2)], 10, clamp=None)
+    torch.testing.assert_close(alone[0].float(), d[1, 2], atol=1e-6, rtol=0)      # a draw does not depend on its batch
+
+
+def test_the_point_estimate_is_the_mean_of_the_draws_without_their_noise(world):
+    """With a small network output (a weak contraction towards the mean, which moves the estimate) the coupled estimate and the plain mean of many draws agree."""
+    tr = world['tr']; net = lambda x_t, cond, t: -0.05 * (cond['x0_hat'] - tr.field.mu.float()) / cond['s_post'].clamp(min=1e-3) * (t[:, None, None, None] < 500)
+    x = cubes(world, 1); y = reading(world, x, 0.01); m = WD.FieldMeasurement(*world['op'], y, 0.01)
+    est, d = WD.posterior(net, tr, m, 300, 20, clamp=None, batch=100); est8, _ = WD.posterior(net, tr, m, 8, 20, clamp=None)
+    sd = d.std(0); W = WD.wiener(tr.field, m)
+    assert float(((est - W)[0].abs() / sd[0]).max()) > 0.3                        # the network matters here
+    dev = lambda a: float((((a - est) / sd) ** 2).mean().sqrt())
+    assert dev(d.double().mean(0)) < 0.2 and dev(est8) < 0.1, (dev(d.double().mean(0)), dev(est8), dev(d[:8].double().mean(0)))     # 1 / sqrt(300) = 0.06, few effective coefficients
+    assert dev(est8) < 0.5 * dev(d[:8].double().mean(0))                          # 8 coupled draws are far less noisy than 8 plain ones
 
 
 # ------------------------------------------------------------------------------------------------ uncond_w2

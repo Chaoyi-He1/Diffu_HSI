@@ -76,7 +76,7 @@ def rho_steps(trainer, n=RHO_LEVELS):
                                                                              device=trainer.s.device)).clamp(max=trainer.n_timesteps - 1).tolist()))
 
 
-def measure_rho(net, trainer, files, data_root, batch=16):
+def measure_rho(net, trainer, files, data_root, batch=48):
     A = N_A(trainer.device)
     cube = lambda f: torch.einsum('dc,hwc->dhw', A, torch.as_tensor(2 * load_cube01(os.path.join(data_root, f)) - 1).to(A))
     return WD.error_ratio(net, trainer, (torch.stack([cube(f) for f in files[i:i + batch]]) for i in range(0, len(files), batch)), rho_steps(trainer))
@@ -102,7 +102,7 @@ def main(argv=None):
     ap.add_argument('--dom', required=True, choices=('F', 'V')); ap.add_argument('--runs', nargs='+', required=True, help='run:epoch or run:first-last (averaged weights)')
     ap.add_argument('--device', default='cuda:0'); ap.add_argument('--out', required=True); ap.add_argument('--data_root', default=DATA_ROOT)
     ap.add_argument('--n_dev', type=int, default=64); ap.add_argument('--n_rho', type=int, default=96); ap.add_argument('--K', type=int, default=4)
-    ap.add_argument('--steps', type=int, default=50); ap.add_argument('--batch', type=int, default=16)
+    ap.add_argument('--steps', type=int, default=50); ap.add_argument('--batch', type=int, default=64)
     ap.add_argument('--settings', nargs='+', default=['device1:60', 'device1:40', 'device1:30', 'device1:20', 'device2:30']); ap.add_argument('--tag', default='')
     ap.add_argument('--rho', default='measured', choices=('measured', 'one'))
     a = ap.parse_args(argv)
@@ -118,7 +118,7 @@ def main(argv=None):
     for r in a.runs:
         run, ep = r.rsplit(':', 1); net, mode = load_net(run, ep, dev); rho = None
         if mode in W_MODES and a.rho == 'measured':
-            rho = measure_rho(net, trainers[mode], rho_files, a.data_root)
+            rho = measure_rho(WD.amp(net), trainers[mode], rho_files, a.data_root)
         nets.append((run, ep, net, mode, rho))
     for st in a.settings:
         device, snr = st.split(':')
@@ -132,11 +132,8 @@ def main(argv=None):
                 t1 = time.time()
                 with torch.no_grad():
                     if mode in W_MODES:
-                        tr = trainers[mode]; d = []
-                        for k in range(a.K):
-                            seeds = [1_000_003 * k + 7919 * (i + q) for q in range(len(x))]
-                            d.append(WD.sample(net, tr, m, seeds, a.steps, rho, None) - WD.sample(WD.zero_net, tr, m, seeds, a.steps, None, None) + W - x)
-                        d = torch.stack(d); mean = d.mean(0); e1 = energies(field, U, mean, mean)       # K draws; then K -> infinity: mean over pairs
+                        d = torch.stack([WD.posterior(WD.amp(net), trainers[mode], m, 1, a.steps, rho, first=k, cube0=i, clamp=None)[0] for k in range(a.K)]) - x
+                        mean = d.mean(0); e1 = energies(field, U, mean, mean)       # K draws; then K -> infinity: mean over pairs
                         e2 = {k: np.mean([energies(field, U, p, p)[k] for p in d], 0) for k in e1}
                         e = {k: (a.K * e1[k] - e2[k]) / (a.K - 1) for k in e1} if a.K > 1 else e1
                     else:
