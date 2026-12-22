@@ -443,13 +443,19 @@ def output_path(name):
 
 
 def write_record(path, record):
+    refused = FileExistsError(f'{path} exists; records are never overwritten (pick another --name)')
     if os.path.exists(path):
-        raise FileExistsError(f'{path} exists; records are never overwritten (pick another --name)')
+        raise refused
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + '.tmp'
+    tmp = f'{path}.{os.getpid()}.tmp'
     with open(tmp, 'w') as f:
         json.dump(record, f)
-    os.replace(tmp, path)
+    try:
+        os.link(tmp, path)                       # unlike os.replace it fails if another process has written the record by now
+    except FileExistsError:
+        raise refused from None
+    finally:
+        os.remove(tmp)
 
 
 def get_parser():

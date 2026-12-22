@@ -25,10 +25,11 @@ from data_loader.sensor_forward import guidance_operator  # noqa: E402
 from data_loader.sensor_model import load_sensor  # noqa: E402
 from data_loader.warmstart_paths import DATA_ROOT, RESULTS_ROOT, file_sha256, git_head  # noqa: E402
 from model import wiener_diffusion as WD  # noqa: E402
-from model.cube_mean_regressor import DROP, FAR, CubeMeanRegressor  # noqa: E402
+from model.cube_mean_regressor import DROP, CubeMeanRegressor  # noqa: E402
 from scripts.sensor import dev_wiener_diffusion as DEV  # noqa: E402
 from scripts.sensor import spatial_records as N  # noqa: E402
 from scripts.sensor import train_cube_mean as T  # noqa: E402
+from scripts.sensor.p5_networks import RECIPE, refuse_if_frozen, refuse_other_recipe  # noqa: E402
 
 SENSORS, N_SENSORS, N_MONITOR = ('device1', 'random'), 16384, 1536              # N_MONITOR: as many as the monitoring loss has readings
 
@@ -51,10 +52,11 @@ def operators(sensors, n, seed, data_root):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--dom', required=True, choices=('F', 'V')); ap.add_argument('--sensors', required=True, choices=SENSORS)
-    ap.add_argument('--seed', type=int, default=42); ap.add_argument('--device', default='cpu'); ap.add_argument('--steps', type=int, default=8000)
-    ap.add_argument('--context', type=int, default=T.CONTEXT); ap.add_argument('--nets', type=int, default=T.NETS); ap.add_argument('--far', type=float, default=FAR)
+    ap.add_argument('--seed', type=int, default=42); ap.add_argument('--device', default='cpu')
+    for k in ('steps', 'context', 'nets', 'far'):
+        ap.add_argument(f'--{k}', type=type(RECIPE[k]), default=RECIPE[k])
     ap.add_argument('--out', default=''); ap.add_argument('--data_root', default=DATA_ROOT)
-    a = ap.parse_args(argv); out = a.out or regressor_file(a.dom, a.sensors, a.seed)
+    a = ap.parse_args(argv); refuse_if_frozen(a.dom); refuse_other_recipe(a); out = a.out or regressor_file(a.dom, a.sensors, a.seed)
     if os.path.exists(out):
         raise FileExistsError(out)
     dev = torch.device(a.device); cfg, prior = N.spatial(a.dom); config = load_config(cfg)
@@ -66,9 +68,10 @@ def main(argv=None):
     train, held = operators(a.sensors, N_SENSORS, [a.seed, 0], a.data_root), operators(a.sensors, N_MONITOR, [0, 1], a.data_root)
     kept = m.fit(c, T.coefficients(m, monitor, dev), train, held, config, a.seed, steps=a.steps, far=a.far)
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    torch.save(dict(m.state(), dom=a.dom, sensors=a.sensors, seed=a.seed, monitoring_loss=kept, steps=a.steps, far=a.far, drop=DROP,
-                    prior_sha256=file_sha256(prior), sensor_config_sha=training_sha(config), n_train=len(files), git_head=git_head(), seconds=time.time() - t0,
-                    random_sensor=dict(RULE, n_sensors=N_SENSORS) if a.sensors == 'random' else None), out)
+    with open(out, 'xb') as f:                   # x: never over a file that was written, and perhaps frozen, meanwhile
+        torch.save(dict(m.state(), dom=a.dom, sensors=a.sensors, seed=a.seed, monitoring_loss=kept, steps=a.steps, far=a.far, drop=DROP,
+                        prior_sha256=file_sha256(prior), sensor_config_sha=training_sha(config), n_train=len(files), git_head=git_head(),
+                        seconds=time.time() - t0, random_sensor=dict(RULE, n_sensors=N_SENSORS) if a.sensors == 'random' else None), f)
     print(f"{out}: monitoring loss over W's {np.round(kept, 3).tolist()}, {time.time() - t0:.0f} s")
 
 

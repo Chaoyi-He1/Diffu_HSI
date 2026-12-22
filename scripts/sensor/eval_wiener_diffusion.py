@@ -1,15 +1,19 @@
-"""Section 4 of the Wiener-centred diffusion spec (2026-12-22, rulings 4-8): one record per dataset, cube set, sensor setting and method group.
+"""Section 4 of the Wiener-centred diffusion spec (2026-12-22, rulings 4-9): one record per dataset, cube set, sensor setting and method group.
 
+    python scripts/sensor/eval_wiener_diffusion.py --dom F --freeze                                                  # first: the networks, once
     python scripts/sensor/eval_wiener_diffusion.py --dom F --cubes fresh old --settings primary --device cuda:2      # the test cubes, once
     python scripts/sensor/eval_wiener_diffusion.py --dom F --settings device1_60 dead_50 --groups classical B_W_s42 --limit 16 --out_dir <dir>
 
 Cube sets: fresh (make_fresh_test_cubes.load_fresh), old (the 50 cubes of the earlier records), clean (monitoring cubes, for tests and timing: never
 written next to the others, and the only set that takes other options than the spec's). A record sensor/eval/p5_<cubes>_<dataset>_<setting>_<group>.json
-is never overwritten; --missing leaves out the ones that exist.
+is never overwritten; --missing leaves out the ones that exist. A run claims its records with a .lock file next to each of them.
 
-Groups: classical (W, W_mix); D_W_s42 ... D_WR_s44, one regressor run without and with its cube-mean part ('+cm'); B_W_s42 ... B_W_s44, one diffusion
-prior with the cube-mean part of its seed. Run a setting with all groups and both cube sets at once: the zero-network draws of the point estimate are
-the same for every B_W run, and the error energies on the monitoring cubes the same for both sets.
+Test cubes need an open gate, the manifest of --freeze, which every loaded file must agree with, and committed code. A run loads its networks and
+measures all error scales before it scores the first cube.
+
+Groups: classical (W, W_mix); D_W_s42, D_WA_s42, D_WR_s42 ..., one regressor run without and with its cube-mean part ('+cm'), each at the epoch chosen
+for it; B_W_s42 ..., one diffusion prior with the cube-mean part of its seed. Run a setting with all groups and both cube sets at once: the zero-network
+draws of the point estimate are the same for every B_W run, and the error energies on the monitoring cubes the same for both sets.
 
 Every estimate, draw and Gaussian is clamped to [-1, 1]; all scores are in % of the range. Metrics per cube:
   rmse_pct, energy         dev_wiener_diffusion.energies
@@ -23,10 +27,14 @@ With missing entries (pixel patterns, snapshot) the sampler is still model.wiene
 """
 import argparse
 import contextlib
+import functools
 import hashlib
 import json
 import math
 import os
+import signal
+import socket
+import subprocess
 import sys
 import time
 from types import SimpleNamespace
@@ -36,13 +44,13 @@ import torch
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
-from data_loader.field_mixture import FieldMixture, load_field_mixture  # noqa: E402
+from data_loader.field_mixture import FieldMixture, as_mixture, check_field_mixture, load_field_mixture  # noqa: E402
 from data_loader.hfd_sensor_sim import HFDSensorSim  # noqa: E402
 from data_loader.scenarios import has_pixels, scenario_sha  # noqa: E402
 from data_loader.sensor_config import check_prior_file, load_config, load_file_lists, training_sha  # noqa: E402
 from data_loader.sensor_forward import guidance_operator  # noqa: E402
 from data_loader.warmstart_paths import DATA_ROOT, RESULTS_ROOT, file_sha256, git_head  # noqa: E402
-from model import wiener_diffusion as WD  # noqa: E402
+from model import u2net_hyperspectral, wiener_diffusion as WD  # noqa: E402,F401      (the first: build_residual_model's own import, for code_sha256)
 from model.cube_mean import CubeMean  # noqa: E402
 from model.cube_mean_regressor import CubeMeanRegressor  # noqa: E402
 from model.diffusion_trainer import DiffusionTrainer  # noqa: E402
@@ -54,11 +62,15 @@ from scripts.sensor import sd_eval as SE  # noqa: E402
 from scripts.sensor import spatial_records as N  # noqa: E402
 from scripts.sensor.compare_two_domains import SETTINGS  # noqa: E402
 from scripts.sensor.make_fresh_test_cubes import FRESH, load_fresh  # noqa: E402
+from scripts.sensor.p5_networks import RECIPE, frozen_networks, manifest_path, refuse_if_frozen  # noqa: E402
 from scripts.sensor.scenarios_3b import SCENARIOS  # noqa: E402
 from scripts.sensor.select_epoch_clean import run_dir, selected  # noqa: E402
+from scripts.sensor.train_cube_mean import mean_file  # noqa: E402
+from scripts.sensor.train_cube_mean_regressor import regressor_file  # noqa: E402
 from scripts.uq.metrics import Z  # noqa: E402
 
-K, STEPS, K_RHO, SEEDS, BLOCKS = P.K, P.STEPS, 8, (42, 43, 44), (8, 16)
+K, STEPS, K_RHO, BLOCKS = P.K, P.STEPS, 8, (8, 16)
+SEEDS = dict(F=(42, 43, 44), V=(42, 43, 44))     # the runs of every method of a dataset
 CUBES, TEST_CUBES = ('fresh', 'old', 'clean'), ('fresh', 'old')
 MAIN = tuple(f'{d}_{q}' for d, q in SETTINGS)
 SNAPSHOT = tuple(f'{d}_snapshot_{q}' for d, q in N.SNAPSHOTS)
@@ -69,15 +81,13 @@ KINDS = dict(F=('D_W', 'D_WA', 'D_WR'), V=('D_W', 'D_WA'))
 OPTIONS = dict(D_W=(False, False), D_WA=(True, False), D_WR=(True, True))                 # (augment_cubes, random_sensor) in the checkpoint's meta
 RUNS = dict(D_W='regress_fam_l1_{}_spatial_s{}_b64', D_WA='regress_fam_l1_{}_spatial_aug_s{}_b64', D_WR='regress_fam_l1_{}_spatial_rand_s{}_b64')
 CHUNK, BATCH = 16, 64                            # cubes per pass (K draws of each are held on the GPU), draws per network call
-CODE = ('model/wiener_diffusion.py', 'model/cube_mean.py', 'model/cube_mean_regressor.py', 'data_loader/field_mixture.py',
-        'scripts/sensor/eval_wiener_diffusion.py')                                        # their hashes go into every record
 
 
 # ----------------------------------------------------------------------------- names
 def groups_of(dom, setting):
     """The method groups that a complete section 4 holds for a setting."""
-    d = [f'{k}_s{s}' for k in KINDS[dom] for s in SEEDS] if setting in PRIMARY[dom] else []
-    return ['classical'] + d + [f'B_W_s{s}' for s in SEEDS]
+    d = [f'{k}_s{s}' for k in KINDS[dom] for s in SEEDS[dom]] if setting in PRIMARY[dom] else []
+    return ['classical'] + d + [f'B_W_s{s}' for s in SEEDS[dom]]
 
 
 def parse_group(group):
@@ -98,9 +108,7 @@ def record_name(cubes, dom, setting, group):
 
 
 def cube_mean_file(dom, kind, seed):
-    d = os.path.join(RESULTS_ROOT, 'cube_mean')
-    return os.path.join(d, f'cube_mean_{N.DOMS[dom]}_s{seed}.pt') if kind == 'B_W' else \
-        os.path.join(d, f"cube_mean_regressor_{N.DOMS[dom]}_{'random' if kind == 'D_WR' else 'device1'}_s{seed}.pt")
+    return mean_file(dom, seed) if kind == 'B_W' else regressor_file(dom, 'random' if kind == 'D_WR' else 'device1', seed)
 
 
 def list_sha(files):
@@ -425,39 +433,89 @@ class Batch(SimpleNamespace):
         return self._zero[n_draws, steps]
 
 
-# ----------------------------------------------------------------------------- method groups
-def network(world, run, epoch, want):
-    """(network in float32, provenance) of a checkpoint whose meta agrees with `want`."""
-    path = os.path.join(run_dir(run), f'checkpoint_epoch_{epoch}.pth'); ck = torch.load(path, map_location='cpu', weights_only=False)
-    meta = ck['meta']
+# ----------------------------------------------------------------------------- the files of a method group
+def checkpoint(world, run, epoch, want):
+    """(checkpoint, provenance); its meta must agree with `want`."""
+    path = os.path.join(run_dir(run), f'checkpoint_epoch_{epoch}.pth')
+    ck = torch.load(path, map_location='cpu', weights_only=False, mmap=True); meta = ck['meta']      # mmap: two thirds of a file is the optimizer
     have = dict(meta, seed=meta['args']['seed'], augment_cubes=bool(meta.get('augment_cubes')), random_sensor=bool(meta.get('random_sensor')))
     bad = [f'{k}: {have.get(k)!r}, required {v!r}' for k, v in dict(want, prior_sha256=world.prior_sha).items() if have.get(k) != v]
     if bad:
         raise ValueError(f'{run} does not fit this evaluation: ' + '; '.join(bad))
-    net = build_residual_model(meta['mode'], int(meta['base_channels'])); net.load_state_dict(ck['model_state_dict'], strict=True)
-    prov = dict(run=run, path=os.path.relpath(path, RESULTS_ROOT), epoch=int(epoch), sha256=file_sha256(path), mode=meta['mode'],
-                git_head=meta.get('git_head'),
-                options={k: meta.get(k) for k in ('augment_cubes', 'random_sensor')})
-    return net.float().to(world.device).eval(), prov
+    return ck, dict(run=run, path=os.path.relpath(path, RESULTS_ROOT), epoch=int(epoch), sha256=file_sha256(path), mode=meta['mode'],
+                    git_head=meta.get('git_head'), options={k: meta.get(k) for k in ('augment_cubes', 'random_sensor')})
 
 
-def small_networks(world, cls, dom, kind, seed):
-    """(cube-mean part, provenance) of a file that was made for this method, dataset and seed."""
-    path = cube_mean_file(dom, kind, seed); st = torch.load(path, map_location='cpu', weights_only=False)
-    want = dict(dict(dom=dom, seed=seed, prior_sha256=world.prior_sha),
-                **({} if kind == 'B_W' else dict(sensors='random' if kind == 'D_WR' else 'device1')))
-    bad = [k for k, v in want.items() if st.get(k) != v]
+def small_networks(world, kind, seed):
+    """(cube-mean part, provenance) of a file that was made for this method, dataset and seed by the one recipe."""
+    dom, cls = world.dom, CubeMean if kind == 'B_W' else CubeMeanRegressor; path = cube_mean_file(dom, kind, seed)
+    file = torch.load(path, map_location='cpu', weights_only=False); st = dict(file, nets=len(file['nets']))
+    if kind == 'B_W' and str(st.get('git_head')).startswith('94faeb5'):
+        st = dict(dict(steps=8000, far=0.3), **st)       # train_cube_mean.py knew no other values at that commit and did not store these two
+    want = dict(RECIPE, dom=dom, seed=seed, prior_sha256=world.prior_sha)
+    if kind != 'B_W':
+        want.update(sensors='random' if kind == 'D_WR' else 'device1', sensor_config_sha=training_sha(world.cfg))
+    bad = [f'{k}: {st.get(k)!r}, required {v!r}' for k, v in want.items() if st.get(k) != v]
     if bad:
-        raise ValueError(f'{os.path.basename(path)}: {bad} do not fit {kind} seed {seed} on {dom}')
-    return cls.load(world.field, st), dict(path=os.path.relpath(path, RESULTS_ROOT), sha256=file_sha256(path))
+        raise ValueError(f'{os.path.basename(path)} does not fit {kind} seed {seed} on {dom}: ' + '; '.join(bad))
+    prov = dict(path=os.path.relpath(path, RESULTS_ROOT), sha256=file_sha256(path), options={k: v for k, v in want.items() if k != 'prior_sha256'},
+                monitoring_loss=st['monitoring_loss'], git_head=st.get('git_head'))
+    return cls.load(world.field, file), prov
+
+
+def group_files(world, group, epoch=None):
+    """{role: (content, provenance)} of every file that a group loads, each checked against the group. Roles: mixture; or checkpoint, cube_mean and, for a
+    regressor, checkpoint_cm: the network that gets the cube-mean part, chosen with it."""
+    if group == 'classical':
+        path = world.mixture_path; mix = as_mixture(load_field_mixture(path)); check_field_mixture(mix)
+        return dict(mixture=(mix, dict(path=os.path.relpath(path, RESULTS_ROOT), sha256=file_sha256(path))))
+    kind, seed = parse_group(group); run = run_name(world.dom, kind, seed); part = small_networks(world, kind, seed)
+    at = lambda cm: selected(run, cm=cm) if epoch is None else epoch
+    if kind == 'B_W':
+        ck = checkpoint(world, run, at(False), dict(seed=seed))
+        if ck[1]['mode'] not in W_MODES:
+            raise ValueError(f"{run}: mode {ck[1]['mode']!r}")
+        return dict(checkpoint=ck, cube_mean=part)
+    aug, rand = OPTIONS[kind]; e, e_cm = at(False), at(True)
+    want = dict(mode='regress_fam', seed=seed, augment_cubes=aug, random_sensor=rand, sensor_device='device1', sensor_config_sha=training_sha(world.cfg))
+    ck = checkpoint(world, run, e, want)
+    return dict(checkpoint=ck, checkpoint_cm=ck if e_cm == e else checkpoint(world, run, e_cm, want), cube_mean=part)
+
+
+def fixed(world):
+    """What the manifest and the records state besides the files of the groups."""
+    return dict(spatial_prior_sha256=world.prior_sha, sensor_config_sha=training_sha(world.cfg))
+
+
+def freeze(dom, data_root=DATA_ROOT):
+    """Write the manifest: the files of every group of the dataset. No cube is read."""
+    refuse_if_frozen(dom); check_gate(dom); world = World(dom, 'cpu', data_root)
+    groups = {g: {role: prov for role, (_, prov) in group_files(world, g).items()} for g in groups_of(dom, MAIN[0])}
+    SE.write_record(manifest_path(dom), dict(dom=dom, seeds=SEEDS[dom], **fixed(world), groups=groups, git_head=git_head(),
+                                             created=time.strftime('%Y-%m-%dT%H:%M:%S')))
+    print(f'{manifest_path(dom)}: {len(groups)} groups')
+
+
+def check_frozen(manifest, group, prov):
+    """The files just read (their provenance) must be the ones of the manifest."""
+    have, want = ({r: [f.get(k) for k in ('path', 'epoch', 'sha256')] for r, f in q.items()} for q in (prov, manifest['groups'].get(group, {})))
+    bad = [f'{r}: {have.get(r)}, frozen {want.get(r)}' for r in sorted({*have, *want}) if have.get(r) != want.get(r)]
+    if bad:
+        raise ValueError(f'{group} is not what was frozen: ' + '; '.join(bad))
+
+
+# ----------------------------------------------------------------------------- method groups
+def build(world, ck):
+    """The checkpoint's network in float32 on the device."""
+    net = build_residual_model(ck['meta']['mode'], int(ck['meta']['base_channels'])); net.load_state_dict(ck['model_state_dict'], strict=True)
+    return net.float().to(world.device).eval()
 
 
 class Classical:
     calls = dict(W=0, W_mix=0)
 
-    def __init__(self, world, n_draws=K):
-        self.world, self.K, self.mix, path = world, n_draws, None, world.mixture_path
-        self.provenance = dict(mixture=dict(path=os.path.basename(path), sha256=file_sha256(path)))
+    def __init__(self, world, mixture, n_draws=K):
+        self.world, self.K, self.mixture, self.mix = world, n_draws, mixture, None
 
     def score(self, st, b, scale):
         f, U = self.world.field, self.world.U; raw, sec = b.W; W = raw.clamp(-1, 1); out = dict(W=point_scores(f, U, W, b.x)); took = dict(W=sec)
@@ -466,7 +524,7 @@ class Classical:
                 out['W'].update(crps=per_cube(crps_gaussian(W, b.s_raw, b.x), 50.0), cov90=per_cube(covered_gaussian(W, b.s_raw, b.x)))
             return out, took
         out['W'].update(gaussian_scores(st.err, W, b.x))
-        self.mix = self.mix or FieldMixture(load_field_mixture(self.world.mixture_path), self.world.device)
+        self.mix = self.mix or FieldMixture(self.mixture, self.world.device)
         y = b.meas.y + torch.as_tensor(st.b).to(b.meas.y)[None, :, None, None]           # FieldMeasurement holds the reading without its constant
         t = self.world.clock(); post = self.mix.posterior(st.H, st.b, y, st.sigma); est = post.mean().clamp(-1, 1)
         took['W_mix'] = self.world.clock() - t
@@ -476,21 +534,21 @@ class Classical:
 
 
 class Regressor:
-    def __init__(self, world, kind, seed, epoch=None, net=None, cube_mean=None):
-        run = run_name(world.dom, kind, seed); aug, rand = OPTIONS[kind]; self.world, self.kind = world, kind; self.calls = {kind: 1, kind + '+cm': 1}
-        if net is None:
-            want = dict(mode='regress_fam', seed=seed, augment_cubes=aug, random_sensor=rand, sensor_device='device1',
-                        sensor_config_sha=training_sha(world.cfg))
-            net, ck = network(world, run, selected(run) if epoch is None else epoch, want)
-            cube_mean, cm = small_networks(world, CubeMeanRegressor, world.dom, kind, seed); self.provenance = dict(checkpoint=ck, cube_mean=cm)
-        self.net, self.cm = net, cube_mean
+    """net: the network without the cube-mean part; net_cm: the one that gets it (the same object if both were chosen at one epoch: one pass)."""
+
+    def __init__(self, world, kind, net, net_cm, cube_mean):
+        self.world, self.kind, self.net, self.net_cm, self.cm = world, kind, net, net_cm, cube_mean; self.calls = {kind: 1, kind + '+cm': 1}
 
     @torch.no_grad()
     def estimates(self, b):
-        cond = dict(sensor=None, x0_hat=b.x0, s_post=b.s_post); t = self.world.clock()
-        e = compose(b.x0, b.s_post, regress_forward(self.net, cond)).double(); t1 = self.world.clock()
-        c = self.cm.replace(e, b.meas).clamp(-1, 1); t2 = self.world.clock()
-        return {self.kind: e, self.kind + '+cm': c}, {self.kind: t1 - t, self.kind + '+cm': t2 - t}
+        cond, clock = dict(sensor=None, x0_hat=b.x0, s_post=b.s_post), self.world.clock
+
+        def run(net):
+            t = clock(); e = compose(b.x0, b.s_post, regress_forward(net, cond)).double()
+            return e, clock() - t
+        e, t0 = run(self.net); e_cm, t1 = (e, t0) if self.net_cm is self.net else run(self.net_cm)
+        t = clock(); c = self.cm.replace(e_cm, b.meas).clamp(-1, 1)
+        return {self.kind: e, self.kind + '+cm': c}, {self.kind: t0, self.kind + '+cm': t1 + clock() - t}
 
     def error_energy(self, b):
         return {m: bin_energy(self.world.field, e - b.x) for m, e in self.estimates(b)[0].items()}
@@ -503,18 +561,11 @@ class Regressor:
 
 
 class Prior:
-    """B_W. rho comes from the monitoring cubes `rho_files`."""
+    """B_W."""
 
-    def __init__(self, world, seed, epoch=None, rho_files=(), n_draws=K, steps=STEPS, net=None, mode='uncond_w3', rho=None, k_rho=K_RHO):
-        self.world, self.K, self.k_rho, self.steps, self.trainer, self.rho = world, n_draws, k_rho, steps, world.trainers[mode], rho
-        if net is None:
-            run = run_name(world.dom, 'B_W', seed); net, ck = network(world, run, selected(run) if epoch is None else epoch, dict(seed=seed))
-            if ck['mode'] not in W_MODES:
-                raise ValueError(f"{run}: mode {ck['mode']!r}")
-            self.trainer = world.trainers[ck['mode']]; cm, cm_prov = small_networks(world, CubeMean, world.dom, 'B_W', seed); net = WD.amp(net, cm)
-            self.rho = DEV.measure_rho(net, self.trainer, list(rho_files), world.data_root)
-            self.provenance = dict(checkpoint=ck, cube_mean=cm_prov, rho_sha256=array_sha(self.rho))
-        self.net = net; self.calls = dict(B_W=n_draws * len(WD.step_grid(self.trainer, steps)))
+    def __init__(self, world, net, mode='uncond_w3', rho=None, n_draws=K, steps=STEPS, k_rho=K_RHO):
+        self.world, self.net, self.K, self.k_rho, self.steps, self.trainer, self.rho = world, net, n_draws, k_rho, steps, world.trainers[mode], rho
+        self.calls = dict(B_W=n_draws * len(WD.step_grid(self.trainer, steps)))
 
     def estimate(self, b, n_draws):
         """(point estimate, not clamped; the draws; seconds). W + mean(draws - zero-network draws), as in model.wiener_diffusion.posterior."""
@@ -537,11 +588,22 @@ class Prior:
         return dict(B_W=out), dict(B_W=sec)
 
 
-def make_group(world, group, epoch=None, rho_files=(), n_draws=K, steps=STEPS):
+def make_group(world, group, epoch=None, rho_files=(), n_draws=K, steps=STEPS, manifest=None):
+    """The group, ready to score. manifest: its files must be the frozen ones. B_W's rho is measured on the monitoring cubes `rho_files`."""
+    got = group_files(world, group, epoch); prov = {r: p for r, (_, p) in got.items()}; f = {r: c for r, (c, _) in got.items()}
+    if manifest is not None:
+        check_frozen(manifest, group, prov)
     if group == 'classical':
-        return Classical(world, n_draws)
-    kind, seed = parse_group(group)
-    return Prior(world, seed, epoch, rho_files, n_draws, steps) if kind == 'B_W' else Regressor(world, kind, seed, epoch)
+        g = Classical(world, f['mixture'], n_draws)
+    elif 'checkpoint_cm' in f:
+        net = build(world, f['checkpoint']); net_cm = net if f['checkpoint_cm'] is f['checkpoint'] else build(world, f['checkpoint_cm'])
+        g = Regressor(world, parse_group(group)[0], net, net_cm, f['cube_mean'])
+    else:
+        net, mode = WD.amp(build(world, f['checkpoint']), f['cube_mean']), prov['checkpoint']['mode']
+        rho = DEV.measure_rho(net, world.trainers[mode], list(rho_files), world.data_root); prov['rho_sha256'] = array_sha(rho)
+        g = Prior(world, net, mode, rho, n_draws, steps)
+    g.provenance = prov
+    return g
 
 
 # ----------------------------------------------------------------------------- the run
@@ -607,6 +669,54 @@ def check_gate(dom, path=P.OUT):
             raise ValueError(f'the pilot closed the gate for dataset {dom}: section 4 is not run on it')
 
 
+def check_tree(repo=REPO):
+    """Test cubes are scored by committed code: an export (a GIT_HEAD file, no .git) or a checkout without changed or untracked python files."""
+    if os.path.isfile(os.path.join(repo, 'GIT_HEAD')) and not os.path.exists(os.path.join(repo, '.git')):
+        return
+    r = subprocess.run(['git', '--no-optional-locks', '-C', repo, 'status', '--porcelain', '--untracked-files=all', '--', '*.py'], capture_output=True, text=True)
+    if r.returncode or r.stdout.strip():
+        raise ValueError(f'test cubes are not scored by uncommitted code ({repo}): {(r.stderr if r.returncode else r.stdout).strip()}')
+
+
+_sha_once = functools.lru_cache(maxsize=None)(file_sha256)
+
+
+def code_sha256(root=REPO):
+    """{relative path: sha256} of every python file below root that this process has imported so far. A file is hashed when it is first seen: a later
+    change on disk is not a change of the running code."""
+    top = os.path.realpath(root) + os.sep; files = {os.path.realpath(m.__file__) for m in list(sys.modules.values()) if getattr(m, '__file__', None)}
+    return {f[len(top):]: _sha_once(f) for f in sorted(files) if f.startswith(top) and f.endswith('.py') and os.path.isfile(f)}
+
+
+@contextlib.contextmanager
+def claims(paths):
+    """Claims records before they are computed: <path>.lock, made with O_EXCL, holds the pid and the host. Gives release(path), for a record that is
+    written; the other claims go when the block ends, also by an error."""
+    held = []
+
+    def release(p):
+        held.remove(p)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(p + '.lock')
+    try:
+        for p in paths:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            try:
+                fd = os.open(p + '.lock', os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                with open(p + '.lock') as f:
+                    raise FileExistsError(f'{p} is being computed by {f.read()}; if that process is gone, delete {p}.lock') from None
+            held.append(p)
+            with os.fdopen(fd, 'w') as f:
+                f.write(f'pid {os.getpid()} on {socket.gethostname()}')
+            if os.path.exists(p):                # written since plan() looked
+                raise FileExistsError(f'{p} exists; records are never overwritten')
+        yield release
+    finally:
+        for p in list(held):
+            release(p)
+
+
 def expand(names, dom):
     out = []
     for n in names:
@@ -642,18 +752,24 @@ def get_parser():
     ap.add_argument('--groups', nargs='+', default=['all'], help="'all', classical, D_W, B_W, or one run: B_W_s43")
     ap.add_argument('--device', default='cuda:0'); ap.add_argument('--data_root', default=DATA_ROOT)
     ap.add_argument('--missing', action='store_true', help='score only the records that do not exist')
+    ap.add_argument('--freeze', action='store_true', help='check the networks of every group of --dom and write their manifest; scores nothing')
     t = ap.add_argument_group('monitoring cubes only'); t.add_argument('--out_dir', default=None)
     t.add_argument('--limit', type=int, default=None); t.add_argument('--n_rho', type=int, default=None)
     t.add_argument('--K', type=int, default=None)
     t.add_argument('--steps', type=int, default=None)
-    t.add_argument('--epoch', type=int, default=None, help='instead of select_epoch_clean.selected')
+    t.add_argument('--epoch', type=int, default=None, help='of every network, instead of select_epoch_clean.selected')
     return ap
 
 
 def main(argv=None):
-    a = get_parser().parse_args(argv)
+    ap = get_parser(); a = ap.parse_args(argv)
+    if a.freeze:
+        other = [k for k, v in vars(a).items() if v != ap.get_default(k) and k not in ('dom', 'freeze', 'data_root')]
+        if other:
+            raise ValueError(f'--freeze takes every group as the spec fixes it; not allowed: {other}')
+        return freeze(a.dom, a.data_root)
     free = {k: v for k, v in vars(a).items() if k in ('out_dir', 'limit', 'n_rho', 'K', 'steps', 'epoch') and v is not None}
-    full = lambda f: os.path.normpath(os.path.join(a.data_root, f)); clean = a.cubes == ['clean']
+    clean, manifest, manifest_sha = a.cubes == ['clean'], None, None
     if clean:
         if not a.out_dir or os.path.realpath(a.out_dir) == os.path.realpath(SE.EVAL_DIR):
             raise ValueError('records of monitoring cubes need an --out_dir of their own')
@@ -661,35 +777,47 @@ def main(argv=None):
     else:
         if 'clean' in a.cubes or free:
             raise ValueError(f'test cubes are scored on their own and as the spec fixes it; not allowed: clean, {sorted(free)}')
-        check_gate(a.dom); output = SE.output_path
-    n_draws, steps = a.K or K, a.steps or STEPS; todo = plan(a.dom, a.cubes, a.settings, a.groups, lambda n: os.path.exists(output(n)), a.missing)
+        check_gate(a.dom); manifest, manifest_sha = frozen_networks(a.dom); check_tree(); output = SE.output_path
+    todo = plan(a.dom, a.cubes, a.settings, a.groups, lambda n: os.path.exists(output(n)), a.missing)
+    with claims([output(record_name(c, a.dom, s, g)) for s, t in todo for g, cubes in t.items() for c in cubes]) as release:
+        evaluate(a, todo, output, release, manifest, manifest_sha)
+
+
+def evaluate(a, todo, output, release, manifest, manifest_sha):
+    """Networks (compared with the manifest), then the cube lists, then every error scale, then the scores."""
+    code_sha256(); full = lambda f: os.path.normpath(os.path.join(a.data_root, f)); clean, n_draws, steps = a.cubes == ['clean'], a.K or K, a.steps or STEPS
     if clean:
         scored, rho_files = clean_split(a.dom, a.limit or 16, a.n_rho or 32, a.data_root); files = dict(clean=[full(f) for f in scored])
     else:
-        rho_files, files = rho_files_of(a.dom, a.data_root), {c: test_files(c, a.dom, a.data_root) for c in a.cubes}
+        rho_files = rho_files_of(a.dom, a.data_root)
     torch.backends.cuda.matmul.allow_tf32 = True; world = World(a.dom, a.device, a.data_root); gpu = world.device.type == 'cuda'
-    common = dict(spatial_prior_sha256=world.prior_sha, sensor_config_sha=training_sha(world.cfg), rho_files_sha256=list_sha(rho_files),
-                  n_rho_files=len(rho_files), k_rho=K_RHO, epoch_rule='given' if a.epoch else 'select_epoch_clean',
-                  code_sha256={p: file_sha256(os.path.join(REPO, p)) for p in CODE},
+    if not clean and [manifest[k] for k in ('seeds', *fixed(world))] != [list(SEEDS[a.dom]), *fixed(world).values()]:
+        raise ValueError(f'{manifest_path(a.dom)} was written for other seeds, another prior or another sensor config')
+    common = dict(**fixed(world), rho_files_sha256=list_sha(rho_files), n_rho_files=len(rho_files), k_rho=K_RHO,
+                  epoch_rule='given' if a.epoch else 'select_epoch_clean', networks_sha256=manifest_sha,
                   git_head=git_head(), gpu=torch.cuda.get_device_name(world.device) if gpu else None)
     names = dict.fromkeys(g for _, t in todo for g in t)
-    made = {g: make_group(world, g, a.epoch, rho_files, n_draws, steps) for g in names}   # all networks before the first cube
+    made = {g: make_group(world, g, a.epoch, rho_files, n_draws, steps, manifest) for g in names}
+    if not clean:
+        files = {c: test_files(c, a.dom, a.data_root) for c in a.cubes}
+    t0, rho_full = time.time(), [full(f) for f in rho_files]
+    scales = {s: measured_scale(Setting(world, s), [made[g] for g in t], rho_full) if s in SCALED else {} for s, t in todo}      # before the first score
+    print(f'error scales: {time.time() - t0:.0f} s', flush=True)
     for s, t in todo:
         t0 = time.time(); st = Setting(world, s)
-        scales = measured_scale(st, [made[g] for g in t], [full(f) for f in rho_files]) if s in SCALED else {}
         for c in a.cubes:
             live = [g for g in t if c in t[g]]; rel = [os.path.relpath(f, a.data_root) for f in files[c]]
-            for g, (acc, sec) in zip(live, score(st, files[c], [made[g] for g in live], scales) if live else ()):
+            for g, (acc, sec) in zip(live, score(st, files[c], [made[g] for g in live], scales[s]) if live else ()):
                 m = made[g]; means = {q: {k: float(np.mean(v)) for k, v in d.items() if k != 'energy'} for q, d in acc.items()}
-                prov = dict(m.provenance, **common, files_sha256=list_sha(rel), created=time.strftime('%Y-%m-%dT%H:%M:%S'))
+                prov = dict(m.provenance, **common, code_sha256=code_sha256(), files_sha256=list_sha(rel), created=time.strftime('%Y-%m-%dT%H:%M:%S'))
                 if c == 'fresh':
                     prov['fresh_list_file_sha256'] = file_sha256(FRESH)
                 rec = dict(name=record_name(c, a.dom, s, g), phase='p5', cubes=c, dom=a.dom, group=g, setting=dict(st.info, sigma=st.sigma),
                            n=len(rel),
                            files=rel, K=n_draws, steps=steps, per_cube=acc, means=means, network_calls={q: m.calls[q] for q in acc},
                            seconds_per_cube=sec,
-                           error_scale={q: v.tolist() for q, v in scales.get(id(m), {}).items()}, provenance=prov)
-                SE.write_record(output(rec['name']), rec)
+                           error_scale={q: v.tolist() for q, v in scales[s].get(id(m), {}).items()}, provenance=prov)
+                SE.write_record(output(rec['name']), rec); release(output(rec['name']))
                 short = {q: {k: round(d[k], 4) for k in ('rmse_pct', 'crps', 'cov90', 'crps_moved', 'crps_field') if k in d} for q,
                          d in means.items()}
                 print(rec['name'], short, 'seconds per cube', {q: round(v, 3) for q, v in sec.items()}, flush=True)
@@ -697,4 +825,5 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit('terminated'))      # so that a killed run gives its claims back
     main()

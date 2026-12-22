@@ -22,12 +22,12 @@ FILES = {('fresh', 'F'): [f'MatFlower60/Train/{c}/1_{i}.mat' for i, c in enumera
 METHODS = {d: C.CLASSICAL + ('B_W',) + C.REGRESSORS[d] for d in N.DOMS}
 
 
-def noise(rng, files, method, settings, run_sd, cluster_sd, cube_sd=0.05):
+def noise(rng, files, dom, method, settings, run_sd, cluster_sd, cube_sd=0.05):
     """{setting: {seed: [n]}} log scores of one method around 0: a cluster effect and a cube effect that its runs share, a run effect, and noise per
     cube, run and setting."""
     keys = [source_image(f) for f in files]; pos = {k: i for i, k in enumerate(sorted(set(keys)))}; at = np.array([pos[k] for k in keys])
     shared = cluster_sd * rng.standard_normal(len(pos))[at] + cube_sd * rng.standard_normal(len(files))
-    seeds = (0,) if method in C.CLASSICAL else E.SEEDS
+    seeds = (0,) if method in C.CLASSICAL else E.SEEDS[dom]
     run = {s: run_sd * rng.standard_normal() if len(seeds) > 1 else 0.0 for s in seeds}
     return {q: {s: shared + run[s] + 0.01 * rng.standard_normal(len(files)) for s in seeds} for q in settings}
 
@@ -38,16 +38,16 @@ def scores(rng, effect, run_sd=0.02, cubes=('fresh',), doms=('F', 'V'), methods=
     for c, d in itertools.product(cubes, doms):
         files = FILES[c, d]; base = rng.normal(0.5, 0.5, len(files))
         for m in methods or METHODS[d]:
-            for s, runs in noise(rng, files, m, settings or E.PRIMARY[d], run_sd, cluster_sd).items():
+            for s, runs in noise(rng, files, d, m, settings or E.PRIMARY[d], run_sd, cluster_sd).items():
                 v[c, d, s, m, metric] = {k: np.exp(base + effect(d, s, m) + x) for k, x in runs.items()}
     return C.Scores(v, {k: FILES[k] for k in itertools.product(cubes, doms)})
 
 
-def world(effect=lambda d, s, m: 0.0, seed=0, run_sd=0.01):
+def world(effect=lambda d, s, m: 0.0, seed=0, run_sd=0.01, doms=tuple(N.DOMS)):
     """The complete set of records of section 4 as (file name, record). effect(dom, setting, method): the log score; the CRPS of a Gaussian field around
     an estimate goes by the method's name + ' field'."""
     rng, out = np.random.default_rng(seed), []
-    for name, (c, d, s, g) in C.expected_names().items():
+    for name, (c, d, s, g) in C.expected_names(doms=doms).items():
         files = FILES[c, d]; kind = 'classical' if g == 'classical' else E.parse_group(g)[0]
         run = (0, 'classical') if g == 'classical' else E.parse_group(g)[::-1]
         ms = (('W', 'W_mix') if s in E.PRIMARY[d] else ('W',)) if g == 'classical' else (kind,) if kind == 'B_W' else (kind, kind + '+cm'); per = {}
@@ -61,9 +61,13 @@ def world(effect=lambda d, s, m: 0.0, seed=0, run_sd=0.01):
         h = lambda *a: json.dumps(a)
         st = dict(name=s, sigma=len(s) / 100, R_sha256=s, snr_db=30.0, mode='x', sensor_device='device1', scenario_sha=None)
         prov = dict(spatial_prior_sha256=d, sensor_config_sha=d, rho_files_sha256=d, k_rho=8, epoch_rule='select_epoch_clean', git_head='abc',
-                    code_sha256={})
-        prov.update(dict(mixture=dict(sha256=h(d))) if g == 'classical' else dict(checkpoint=dict(sha256=h(d, g), epoch=50),
-                                                                                  cube_mean=dict(sha256=h('cm', d, g))))
+                    code_sha256={'a.py': 'x'}, networks_sha256=h('frozen', d))
+        if g == 'classical':
+            prov.update(mixture=dict(path='m.npz', sha256=h(d)))
+        else:                                                                              # D_W and D_WA share the parts that are made for device 1
+            ck = lambda e: dict(run=E.run_name(d, kind, run[0]), path=f'{e}.pth', epoch=e, sha256=h(d, g, e)); part = kind if kind != 'D_WA' else 'D_W'
+            prov.update(checkpoint=ck(50), cube_mean=dict(path='c.pt', sha256=h('cm', d, part, run[0]), options={}))
+            prov.update({} if kind == 'B_W' else dict(checkpoint_cm=ck(50 + run[0] % 2)))
         out.append((name, dict(name=name, cubes=c, dom=d, group=g, setting=st, n=len(files), files=files, K=E.K, steps=E.STEPS, per_cube=per,
                                network_calls={m: 1568 if m == 'B_W' else int('D' in m) for m in ms},
                                seconds_per_cube={m: 1.0 for m in ms}, provenance=prov)))
@@ -73,7 +77,9 @@ def world(effect=lambda d, s, m: 0.0, seed=0, run_sd=0.01):
 # ------------------------------------------------------------------------------------------------ the statistics
 def test_the_expected_records_are_the_specs():
     names = C.expected_names(); n = {(c, d): sum(k[:2] == (c, d) for k in names.values()) for c in E.TEST_CUBES for d in N.DOMS}
-    assert n == {(c, d): dict(F=19 * (1 + 9 + 3) + 10 * 4, V=5 * (1 + 6 + 3))[d] for c in E.TEST_CUBES for d in N.DOMS}
+    f, v = (len(E.SEEDS[d]) for d in N.DOMS)
+    assert n == {(c, d): dict(F=19 * (1 + 3 * f + f) + 10 * (1 + f), V=5 * (1 + 2 * v + v))[d] for c in E.TEST_CUBES for d in N.DOMS}
+    assert C.expected_names(doms=('V',)) == {k: x for k, x in names.items() if x[1] == 'V'}
     assert C.REGRESSORS == dict(F=('D_W', 'D_W+cm', 'D_WA', 'D_WA+cm', 'D_WR', 'D_WR+cm'), V=('D_W', 'D_W+cm', 'D_WA', 'D_WA+cm'))
     assert len(C.MEANS[C.CHANGED]) == 15 and set(C.MEANS[C.CHANGED]) | set(C.MEANS[MEAN]) == set(E.PRIMARY['F'])
 
@@ -95,19 +101,29 @@ def test_planted_effects_are_found():
     assert a('V', MEAN, 'W')['n_clusters'] == 12
 
 
-def test_no_effect_gives_five_per_cent_false_positives():
-    """Clustered cubes and a seed variance as large as the cubes' own error: neither may be ignored. A one-run opponent, one with 4 df, one that
-    flowers alone have (2 df)."""
-    rng, n = np.random.default_rng(2), 1500; hit = {k: 0 for k in ('F W', 'V W', 'F D_W', 'V D_W', 'F D_WR')}; naive, better = 0, 0
+@pytest.fixture
+def five(monkeypatch):
+    """Five runs per method on flowers, three on HSI-Drive."""
+    monkeypatch.setattr(E, 'SEEDS', dict(F=(42, 43, 44, 45, 46), V=(42, 43, 44)))
+
+
+@pytest.mark.parametrize('runs', [3, 5])
+def test_no_effect_gives_five_per_cent_false_positives(runs, monkeypatch):
+    """Clustered cubes and a seed variance as large as the cubes' own error: neither may be ignored. A one-run opponent, one with a pooled seed variance,
+    one that flowers alone have. runs: per method on flowers. The same for the intervals with the dataset's own runs."""
+    monkeypatch.setattr(E, 'SEEDS', dict(F=tuple(range(42, 42 + runs)), V=(42, 43, 44)))
+    rng, n = np.random.default_rng(2), 1500; hit = {k: 0 for k in ('F W', 'V W', 'F D_W', 'V D_W', 'F D_WR')}; own, naive, better = dict(hit), 0, 0
     for _ in range(n):
         S = scores(rng, lambda d, s, m: 0.0, methods=('W', 'D_W', 'B_W', 'D_WR'), settings=('device1_30',), run_sd=0.015)
         del S.v['fresh', 'V', 'device1_30', 'D_WR', 'rmse_pct']
         for k in hit:
             e = S.against('fresh', k[0], 'device1_30', k[2:]); hit[k] += e['verdict'] != 'undecided'; better += k == 'F D_W' and e['p_better'] < 0.05
+            own[k] += e['own_seeds']['verdict'] != 'undecided'
         naive += abs(e['log']) > 1.96 * e['se_cube']
-    rate = {k: v / n for k, v in hit.items()}; assert all(0.025 < r < 0.075 for r in rate.values()), rate
-    # without the seed variance: twice too many; p_better is two-sided, so half the 5 % are on its side
-    assert naive / n > 0.10 and 0.01 < better / n < 0.045
+    rate, own = ({k: v / n for k, v in x.items()} for x in (hit, own))
+    assert all(0.025 < r < 0.075 for r in rate.values()) and all(0.02 < r < 0.08 for r in own.values()), (rate, own)
+    # without the seed variance: far too many; p_better is two-sided, so half the 5 % are on its side
+    assert naive / n > (0.10 if runs == 3 else 0.075) and 0.01 < better / n < 0.045
 
 
 def test_the_margin_of_M4_is_a_claim_that_needs_data():
@@ -120,14 +136,25 @@ def test_the_margin_of_M4_is_a_claim_that_needs_data():
         assert lo <= r <= hi, (truth, r)
 
 
-def test_seed_variance_is_pooled_where_both_datasets_have_the_runs():
+@pytest.mark.parametrize('runs', [3, 5])
+def test_seed_variance_is_pooled_where_both_datasets_have_the_runs(runs, monkeypatch):
+    monkeypatch.setattr(E, 'SEEDS', dict(F=tuple(range(42, 42 + runs)), V=(42, 43, 44))); f = runs - 1
     S = scores(np.random.default_rng(4), lambda d, s, m: 0.0)
     assert [S.spread('fresh', k, m, 'rmse_pct')[1] for k,
-            m in ((MEAN, 'B_W'), ('device2_30', 'D_WA+cm'), (MEAN, 'D_WR'), (C.CHANGED, 'B_W'), ('shift_1', 'D_W'))] == [4, 4, 2, 2, 2]
+            m in ((MEAN, 'B_W'), ('device2_30', 'D_WA+cm'), (MEAN, 'D_WR'), (C.CHANGED, 'B_W'), ('shift_1', 'D_W'))] == [f + 2, f + 2, f, f, f]
     assert S.spread('fresh', MEAN, 'W', 'rmse_pct') is None
-    v = [np.mean([np.mean([np.log(S.v['fresh', d, s, 'B_W', 'rmse_pct'][k]) for s in C.MEANS[MEAN]],
-                          0).mean() for k in [q]]) for d in 'FV' for q in E.SEEDS]
-    assert S.spread('fresh', MEAN, 'B_W', 'rmse_pct')[0] == pytest.approx((np.var(v[:3], ddof=1) + np.var(v[3:], ddof=1)) / 2)
+    v = {d: [np.mean([np.log(S.v['fresh', d, s, 'B_W', 'rmse_pct'][q]).mean() for s in C.MEANS[MEAN]]) for q in E.SEEDS[d]] for d in 'FV'}
+    s2 = {d: np.var(x, ddof=1) for d, x in v.items()}
+    assert S.spread('fresh', MEAN, 'B_W', 'rmse_pct')[0] == pytest.approx((f * s2['F'] + 2 * s2['V']) / (f + 2))
+    assert S.run_sd('fresh', 'V', MEAN)['B_W'] == pytest.approx(100 * np.sqrt(s2['V'])) and set(S.run_sd('fresh', 'F', C.CHANGED)) == {'B_W', *C.REGRESSORS['F']}
+    # next to a pooled interval: the one that the dataset gives on its own; with one dataset there is only that one
+    for d in 'FV':
+        one = C.Scores({k: x for k, x in S.v.items() if k[1] == d}, {('fresh', d): FILES['fresh', d]}); assert one.doms == (d,)
+        for o in ('W', 'D_WA+cm') + (('D_WR',) if d == 'F' else ()):
+            e, alone = S.against('fresh', d, MEAN, o), one.against('fresh', d, MEAN, o); assert 'own_seeds' not in alone
+            assert all(e['own_seeds'][k] == pytest.approx(alone[k]) for k in ('ratio_lo', 'ratio_hi', 'df', 'p_better')) and e['ratio'] == alone['ratio']
+            assert e['df'] != e['own_seeds']['df'] and e['depends_on_seed_variance'] == (e['verdict'] != alone['verdict'])
+    assert 'own_seeds' not in S.against('fresh', 'F', C.CHANGED, 'D_W') and 'own_seeds' not in S.against('fresh', 'F', 'shift_1', 'W')
 
 
 def test_scores_of_one_run_are_compared_inside_the_run():
@@ -148,21 +175,66 @@ def test_holm():
 # ------------------------------------------------------------------------------------------------ the statements and their text
 def test_statements_on_complete_records():
     best = C.collect(world(lambda d, s, m: 0.0 if m == 'B_W' else 0.08)); st = C.statements(best, 'fresh')
-    assert all(s['holds'] for s in st.values()) and C.written(st)['headline'].startswith(C.BEST)
-    assert {k: len(s['comparisons']) for k, s in st.items() if k != 'fixed'} == dict(M1=2, M2=2, M3a=2, M3b=6, M4=10, M5=12, M6=2 * (9 + 7), M7=16)
+    assert all(s['holds'] for s in st.values()) and C.written(st)['headline'].startswith(C.BEST + '.')
+    assert {k: len(s['comparisons']) for k, s in st.items() if k != 'fixed'} == {
+        'M1': 2, 'M2': 2, 'M3a': 2, 'M3b': 6, 'M4 F': 6, 'M4 V': 4, 'M5a F': 1, 'M5a V': 1, 'M5b F': 6, 'M5b V': 4, 'M6': 2 * (8 + 6), 'M7': 16}
+    assert list(st) == [*C.ROWS, 'fixed'] and all(re.search(r' is \d+\.\d+ % lower', r) for r in C.written(st)['rows'].values())
 
     def tie_on_device1(d, s, m):                                                           # 2 % worse than one regressor on the training sensor
         return 0.0 if m == 'B_W' else -0.02 if m == 'D_WA+cm' and s.startswith('device1') else 0.08
     st = C.statements(C.collect(world(tie_on_device1, run_sd=0.002)), 'fresh'); t = C.written(st)
-    assert st['M4']['holds'] and not st['fixed']['holds'] and st['M3b']['holds'] and t['headline'].startswith(C.SENSOR_CHANGE)
-    assert re.search(r'B_W is worse than .*V D_WA\+cm \(1\.02', t['rows']['M4'])
+    assert st['M4 V']['holds'] and not st['fixed']['holds'] and st['M3b']['holds'] and t['headline'].startswith(C.SENSOR_CHANGE)
+    cm = 'D_WA with its cube-mean part'
+    assert re.search(rf'RMSE is [12]\.\d % higher .*hardest opponent, {cm} .*B_W is worse than {cm} \(1\.0', t['rows']['M4 V'])
+    assert re.search(rf'Training sensor, regressors: 1\.0\d\d \[.*\] against {cm} on flowers, 1\.0\d\d', t['headline'])
     st = C.statements(C.collect(world(lambda d, s, m: 0.0 if m in ('B_W', 'D_WR+cm') else 0.08)), 'fresh')
     assert not st['M3b']['holds'] and st['M3a']['holds'] and C.written(st)['headline'] is None and 'not established' in C.written(st)['rows']['M3b']
     # M7 needs each setting and opponent, M6 stays
     one = C.statements(C.collect(world(lambda d, s, m: 0.0 if m == 'B_W' or (m == 'D_W' and s == 'states_5_20') else 0.08)), 'fresh')
     assert not one['M7']['holds'] and one['M6']['holds'] and one['M7']['p_holm'] > 0.05
-    field = C.statements(C.collect(world(lambda d, s, m: 0.0 if m in ('B_W', 'B_W field') else 0.08)), 'fresh')
-    assert not field['M5']['holds'] and not field['M6']['holds'] and field['M1']['holds']
+    # one dataset may fail alone
+    half = C.statements(C.collect(world(lambda d, s, m: 0.0 if m == 'B_W' else -0.09 if d == 'V' and m == 'D_W' else 0.08, run_sd=0.002)), 'fresh')
+    assert half['M4 F']['holds'] and not half['M4 V']['holds'] and half['M5b F']['holds'] and C.written(half)['headline'] is None
+    assert 'B_W is worse than D_W (1.09' in C.written(half)['rows']['M4 V'] and ' % ' not in C.written(half)['rows']['M4 V'].split('regressor')[1]
+
+
+def test_the_field_around_its_own_estimate_decides_M5a_alone():
+    """M6 and its p value come from the registered opponents; the comparison that ruling 6 does not ask for is only reported."""
+    st = {x: C.statements(C.collect(world(lambda d, s, m, x=x: 0.0 if m == 'B_W' else x if m == 'B_W field' else 0.08)), 'fresh') for x in (0.0, 0.08)}
+    a, b = st[0.0], st[0.08]; assert not a['M5a F']['holds'] and not a['M5a V']['holds'] and a['M5b F']['holds'] and a['M5b V']['holds'] and b['M5a F']['holds']
+    assert a['M6']['holds'] and a['M6']['p_holm'] == b['M6']['p_holm'] and a['M6']['comparisons'] == b['M6']['comparisons']
+    assert set(a['M6']['not_judged']) == {f'{d} {n}x{n} own_field' for d in 'FV' for n in (8, 16)} and not any('own_field' in k for k in a['M6']['comparisons'])
+    assert {e['verdict'] for e in b['M6']['not_judged'].values()} == {'better'} != {e['verdict'] for e in a['M6']['not_judged'].values()}
+    assert re.search(r"Holm p \S+; not judged: flowers, 8 x 8 blocks: a Gaussian field around B_W's own estimate [01]\.\d\d\d \[", C.written(a)['rows']['M6'])
+
+
+def test_a_verdict_that_depends_on_the_seed_variance_is_marked():
+    """The runs of flowers agree, those of HSI-Drive scatter by 2 %. Pooled, a gain of 2 % on flowers is lost that the runs of flowers alone show, and one
+    of 4 % on HSI-Drive is found that its own runs do not show."""
+    st = {}
+    for gain in (0.019, 0.04):
+        S = C.collect(world(lambda d, s, m: 0.0 if m == 'B_W' else gain, run_sd=0.0))
+        for (c, d, s, m, q), runs in S.v.items():
+            for j, x in enumerate(runs.values() if m not in C.CLASSICAL else ()):
+                x *= np.exp((0.0004 if d == 'F' else 0.02) * (j - 1))
+        st[gain] = C.statements(S, 'fresh')
+    a, b = st.values(); t, u = C.written(a), C.written(b); own = "With the seed variance of the dataset's own runs: "
+    e = a['M4 F']['comparisons']['D_W']; assert e['verdict'] == 'undecided' and e['own_seeds']['verdict'] == 'better' and e['depends_on_seed_variance']
+    assert a['M4 F']['holds'] and not a['M4 F']['depends_on_seed_variance'] and own + 'against D_W better, 0.98' in t['rows']['M4 F']
+    assert not a['M1']['holds'] and a['M1']['depends_on_seed_variance'] and own + 'this would hold; against W better' in t['rows']['M1']
+    assert b['M2']['holds'] and b['M2']['depends_on_seed_variance'] and own + 'this would not hold; against W undecided' in u['rows']['M2']
+    assert b['fixed']['depends_on_seed_variance'] and u['headline'].startswith(C.BEST) and u['headline'].endswith('own runs no headline would be written.')
+    assert not any(s['depends_on_seed_variance'] for s in (b['M1'], b['M3a'], b['M3b'])) and own not in u['rows']['M1'] + u['rows']['M3b']
+
+
+def test_the_text_says_what_the_seed_variance_would_turn_over():
+    h = {k: True for k in (*C.ROWS, 'fixed')}; own = "With the seed variance of the dataset's own runs"
+    t = C.text(h, None, {'M1'}); assert t['rows']['M1'].endswith(f'{own}: this would not hold.') and own not in t['rows']['M2']
+    assert t['headline'].endswith("own runs no headline would be written.") and C.text(dict(h, M2=False), None, {'M2'})['headline'] is None
+    assert C.text(dict(h, M2=False), None, {'M2'})['rows']['M2'].endswith(f'{own}: this would hold.')
+    for fixed in (True, False):
+        t = C.text(dict(h, fixed=fixed), None, {'fixed'})['headline']; assert t.startswith(C.BEST if fixed else C.SENSOR_CHANGE) and 'the other headline' in t
+    assert 'own runs' not in C.text(h, None, {'M6', 'M5a F'})['headline']
 
 
 def test_no_effect_is_never_called_a_tie():
@@ -170,25 +242,70 @@ def test_no_effect_is_never_called_a_tie():
     assert sum('not established that' in r for r in t['rows'].values()) >= 7
 
 
-FORBIDDEN = re.compile(r'as good|as well|equal|equivalen|same accuracy|comparable|no difference|on par|tie\b|match', re.I)
+FORBIDDEN = re.compile(r'as good|as well|equal|equivalen|same accuracy|comparable|no difference|on par|tie\b|match|\bor better|behind|regressor is within', re.I)
+CODE_NAME = re.compile(r'\b(?!B_W\b|W_mix\b|D_WA?R?\b)\w+_\w+|\+cm|\d+x\d+')            # own_field, states_5_40, 8x8
 
 
 def test_the_text_for_every_combination():
-    keys = ('M1', 'M2', 'M3a', 'M3b', 'M4', 'M5', 'M6', 'M7', 'fixed')
+    keys = (*C.ROWS, 'fixed'); say = {k: dict(size=f'; size {k}', numbers=f'numbers {k}', hardest=f'hardest {k}') for k in C.ROWS}
+    say['M4 F']['worse'] = 'X (1.02 [1.01, 1.03])'
+    assert keys == ('M1', 'M2', 'M3a', 'M3b', 'M4 F', 'M4 V', 'M5a F', 'M5b F', 'M5a V', 'M5b V', 'M6', 'M7', 'fixed')
     for bits in itertools.product((False, True), repeat=len(keys)):
         h = dict(zip(keys, bits))
-        if h['fixed'] and not h['M4']:
+        if h['fixed'] and not (h['M4 F'] and h['M4 V']):
             with pytest.raises(ValueError):
                 C.text(h)
             continue
-        t = C.text(h, {'M4': ['X (1.02 [1.01, 1.03])']}, {'M1': 'n1'}); main = all(h[k] for k in ('M1', 'M2', 'M3a', 'M3b', 'M4'))
-        whole = json.dumps(t)
-        assert (t['headline'] is None) == (not main)
+        t = C.text(h, say); main = all(h[k] for k in C.HEAD); head = t['headline']; whole = json.dumps(t)
+        assert (head is None) == (not main) and not FORBIDDEN.search(whole) and not CODE_NAME.search(whole)
         assert (C.BEST in whole) == (main and h['fixed']) and (C.SENSOR_CHANGE in whole) == (main and not h['fixed'])
-        assert set(t['rows']) == set(keys) - {'fixed'} and all(('not established' in t['rows'][k]) == (not h[k]) for k in t['rows'])
-        assert not FORBIDDEN.search(whole.replace('within 5 % or better', '')) and 'B_W is worse than X' in t['rows']['M4'] and '(n1)' in t['rows']['M1']
-        assert all(t['rows'][k].startswith('Flowers') for k in ('M1', 'M3a', 'M3b')) and t['rows']['M2'].startswith('HSI-Drive')
-        assert all('Secondary' in t['rows'][k] for k in ('M6', 'M7'))
+        if main:
+            assert [k for k in C.ROWS if f'hardest {k}' in head] == list(C.HEAD if h['fixed'] else C.HEAD[2:])
+            assert 'D_WR' in head and 'flowers only: hardest M3a (classical methods), hardest M3b (regressors' in head and 'hardest M4 V on HSI-Drive' in head
+            assert h['fixed'] or head.startswith('On flowers, ') and 'at most 5 % less accurate than every regressor, on both datasets' in head
+        assert set(t['rows']) == set(C.ROWS) and all(('not established that' in r) == (not h[k]) for k, r in t['rows'].items())
+        assert all((f'size {k}' in r) == h[k] and f'(numbers {k})' in r and ('B_W is worse than X' in r) == (k == 'M4 F') for k, r in t['rows'].items())
+        assert all(t['rows'][k].startswith('Flowers, ') for k in ('M1', 'M3a', 'M3b', 'M4 F', 'M5a F', 'M5b F')) and 'flowers' in t['rows']['M7']
+        assert all(t['rows'][k].startswith('HSI-Drive, ') for k in ('M2', 'M4 V', 'M5a V', 'M5b V')) and 'both datasets' in t['rows']['M6']
+        assert all('Secondary' in t['rows'][k] for k in ('M6', 'M7')) and 'D_WR' in t['rows']['M3b']
+
+
+@pytest.mark.parametrize('effect', [lambda d, s, m: 0.0 if m == 'B_W' else 0.08, lambda d, s, m: 0.0, lambda d, s, m: 0.0 if m == 'B_W' else -0.08,
+                                    lambda d, s, m: 0.0 if m == 'B_W' else 0.02 if s.startswith('device1') and m[0] == 'D' else 0.08])
+def test_no_code_name_and_no_tie_in_any_sentence(effect):
+    st = C.statements(C.collect(world(effect, run_sd=0.02)), 'fresh'); t = C.written(st); whole = json.dumps(t)
+    assert not CODE_NAME.search(whole) and not FORBIDDEN.search(whole)
+    for k, s in st.items():                                                                  # every opponent stays in its row, with ratio and interval
+        assert all(f'{C.said(o.split()[-1])} {C.show(e)}' in t['rows'][k] for o, e in {**s.get('comparisons', {}), **s.get('not_judged', {})}.items())
+
+
+# ------------------------------------------------------------------------------------------------ one dataset, another number of runs
+@pytest.mark.parametrize('dom,rows', [('F', ('M1', 'M3a', 'M3b', 'M4 F', 'M5a F', 'M5b F', 'M7')), ('V', ('M2', 'M4 V', 'M5a V', 'M5b V'))])
+def test_a_report_of_one_dataset(dom, rows):
+    recs = world(lambda d, s, m: 0.0 if m == 'B_W' else 0.08, doms=(dom,)); S = C.collect(recs, {k: f for k, f in FILES.items() if k[1] == dom}, (dom,))
+    res = C.report(S, [r for _, r in recs]); t = res['text']; json.dumps(res); other = dict(F='HSI-Drive', V='lowers')[dom]
+    assert t['headline'] is None and tuple(t['rows']) == rows and set(res['statements']) == {*rows, 'fixed'} and res['datasets'] == (dom,)
+    assert all(res['statements'][k]['holds'] and not re.search(f'not established|{other}|both datasets', t['rows'][k]) for k in rows)
+    assert not any(s['depends_on_seed_variance'] for s in res['statements'].values()) and 'own_seeds' not in json.dumps(res)
+    assert ('without_the_five_classes' in res) == (dom == 'F') and all(k.split()[1] == dom for q in ('comparisons', 'table', 'uncertainty', 'run_sd') for k in res[q])
+    assert f'{len(E.SEEDS[dom]) - 1} df' in C.readings((dom,))[0] and 'no headline' in C.readings((dom,))[0]
+    if dom == 'F':                                                                         # the family of ruling 6 stays two
+        s = res['statements']['M7']; assert s['p_holm'] == pytest.approx(min(1.0, 2 * max(e['p_better'] for e in s['comparisons'].values())))
+    with pytest.raises(ValueError, match='missing'):
+        C.collect(recs)
+    with pytest.raises(ValueError, match='not part of section 4'):
+        C.collect(world(), None, (dom,))
+
+
+def test_five_runs_on_flowers(five):
+    recs = world(lambda d, s, m: 0.0 if m == 'B_W' else 0.08); S = C.collect(recs, FILES); st = C.statements(S, 'fresh')
+    assert len(recs) == len(C.expected_names()) == 2 * (19 * 21 + 10 * 6 + 5 * 10) and all(s['holds'] for s in st.values())
+    q = {k: st[k]['comparisons'] for k in ('M3b', 'M4 F', 'M4 V')}
+    assert [q['M3b']['D_WR']['runs'], q['M4 F']['D_W']['runs'], q['M4 V']['D_W']['runs']] == [[5, 5], [5, 5], [3, 3]]
+    assert '5 on flowers, 3 on HSI-Drive' in C.readings(S.doms)[0] and '(6 df)' in C.readings(S.doms)[0] and '(4 and 2 df)' in C.readings(S.doms)[0]
+    assert C.table(S, [r for _, r in recs])['fresh F shift_1']['D_WR']['runs'] == 5
+    with pytest.raises(ValueError, match='missing'):                                         # three runs do for HSI-Drive only
+        C.collect([(n, r) for n, r in recs if not r['group'].endswith(('_s45', '_s46'))])
 
 
 def test_the_five_classes_are_left_out_of_M1_and_M3():
@@ -202,7 +319,7 @@ def test_the_five_classes_are_left_out_of_M1_and_M3():
     res = C.report(C.collect(recs), [r for _, r in recs]); w = res['without_the_five_classes']
     assert w['n'] == 71 and set(w['statements']) == {'M1', 'M3a', 'M3b'} and all(s['holds'] for s in w['statements'].values())
     assert not res['statements']['M1']['holds']
-    assert w['statements']['M1']['comparisons']['F W']['n'] == 71 and res['statements_old_cubes']['M1']['holds']
+    assert w['statements']['M1']['comparisons']['W']['n'] == 71 and res['statements_old_cubes']['M1']['holds']
 
 
 # ------------------------------------------------------------------------------------------------ the records
@@ -215,6 +332,13 @@ def pick(recs, **want):
     return next(i for i, (_, r) in enumerate(recs) if all((r['setting']['name'] if k == 'setting' else r[k]) == v for k, v in want.items()))
 
 
+def every(recs, which, change):
+    """Changes the provenance of all flower records of a group, or of all records of a dataset."""
+    for _, r in recs:
+        if which in (r['dom'], r['group'] if r['dom'] == 'F' else None):
+            change(r['provenance'])
+
+
 @pytest.mark.parametrize('damage,message', [
     (lambda R, i: R.pop(i), 'missing'),
     (lambda R, i: R.append((R[i][0], copy.deepcopy(R[i][1]))), 'second record'),
@@ -222,8 +346,8 @@ def pick(recs, **want):
     (lambda R, i: R.append(('p5_fresh_F_poisson_30_classical',
                             dict(copy.deepcopy(R[i][1]), name='p5_fresh_F_poisson_30_classical', group='classical',
                                  setting=dict(R[i][1]['setting'], name='poisson_30')))), 'not part'),
-    (lambda R, i: R.append(('p5_fresh_F_device1_60_B_W_s45',
-                            dict(copy.deepcopy(R[i][1]), name='p5_fresh_F_device1_60_B_W_s45', group='B_W_s45',
+    (lambda R, i: R.append(('p5_fresh_F_device1_60_B_W_s99',
+                            dict(copy.deepcopy(R[i][1]), name='p5_fresh_F_device1_60_B_W_s99', group='B_W_s99',
                                  setting=dict(R[i][1]['setting'], name='device1_60')))), 'not part'),
     (lambda R, i: R[i][1]['setting'].update(sigma=0.5), 'noise level'),
     (lambda R, i: R[i][1]['setting'].update(R_sha256='other'), 'noise level'),
@@ -235,15 +359,25 @@ def pick(recs, **want):
     (lambda R, i: R[i][1]['per_cube']['B_W']['rmse_pct'].__setitem__(3, float('nan')), 'positive finite'),
     (lambda R, i: R[i][1]['per_cube']['B_W'].pop('crps_moved'), 'crps_moved'),
     (lambda R, i: R[i][1]['per_cube'].update(B_W2={}), 'methods'),
-    (lambda R, i: [r['provenance']['checkpoint'].update(sha256='one file') for _, r in R if r['group'] in ('B_W_s42', 'B_W_s43')], 'several runs')])
+    (lambda R, i: R[i][1]['provenance'].update(code_sha256={'a.py': 'y'}), 'version of'),
+    (lambda R, i: every(R, 'V', lambda p: p.update(git_head='abd')), 'commit'),
+    (lambda R, i: R[i][1]['provenance'].update(networks_sha256='another list'), 'list of frozen networks'),
+    (lambda R, i: every(R, 'B_W_s43', lambda p: p['checkpoint'].update(run='uncond_w_flower_s43_b64')), 'checkpoint is of another run'),
+    (lambda R, i: every(R, 'D_WR_s43', lambda p: p['checkpoint'].update(run=E.run_name('F', 'D_W', 43))), 'checkpoint is of another run'),
+    (lambda R, i: every(R, 'D_WA_s43', lambda p: p['checkpoint_cm'].update(run=E.run_name('F', 'D_WA', 42))), 'checkpoint_cm is of another run'),
+    (lambda R, i: every(R, 'D_W_s43', lambda p: p.pop('checkpoint_cm')), 'checkpoint_cm'),
+    (lambda R, i: [every(R, g, lambda p: p['checkpoint'].update(sha256='one file')) for g in ('B_W_s42', 'B_W_s43')], 'several runs'),
+    (lambda R, i: [every(R, g, lambda p: p['checkpoint_cm'].update(sha256='one file')) for g in ('D_W_s42', 'D_W_s43')], 'several runs'),
+    (lambda R, i: [every(R, g, lambda p: p['cube_mean'].update(sha256='one file')) for g in ('B_W_s42', 'B_W_s44')], 'several runs'),
+    (lambda R, i: [every(R, g, lambda p: p['cube_mean'].update(sha256='one file')) for g in ('D_WR_s42', 'D_WR_s43')], 'several runs')])
 def test_bad_records_are_refused(complete, damage, message):
     R = copy.deepcopy(complete); damage(R, pick(R, cubes='fresh', dom='F', setting='device1_40', group='B_W_s43'))
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises((ValueError, KeyError), match=message):
         C.collect(R, FILES)
 
 
 def test_other_cubes_than_the_lists_are_refused(complete):
-    C.collect(complete, FILES)
+    R = copy.deepcopy(complete); R[5][1]['provenance']['code_sha256']['imported_later.py'] = 'z'; C.collect(R, FILES)
     with pytest.raises(ValueError, match='listed cubes'):
         C.collect(complete, {**FILES, ('fresh', 'V'): FILES['fresh', 'V'][::-1]})
 
@@ -254,8 +388,14 @@ def test_the_report_is_written_once_and_holds_every_setting(complete, tmp_path, 
         (ev / f'{name}.json').write_text(json.dumps(r))
     (ev / 'w_F_on_F_device1_60.json').write_text('not a record of section 4')
     monkeypatch.setattr(E, 'test_files', lambda c, d, root: [f'{root}/{f}' for f in FILES[c, d]])
-    out = str(tmp_path / 'report.json'); args = ['--eval_dir', str(ev), '--out', out, '--data_root', '/data/root']; C.main(args)
-    res = json.load(open(out))
+    monkeypatch.setattr(C, 'frozen_networks', lambda d: ({}, 'another'))
+    out, pilot = str(tmp_path / 'report.json'), tmp_path / 'pilot.json'
+    args = ['--eval_dir', str(ev), '--out', out, '--data_root', '/data/root', '--pilot', str(pilot)]
+    for gate, message in (([], 'opened on no dataset'), (['V'], 'not part of section 4'), (['F', 'V'], 'than the one on disk')):
+        pilot.write_text(json.dumps(dict(gate=gate)))
+        with pytest.raises(ValueError, match=message):
+            C.main(args)
+    monkeypatch.setattr(C, 'frozen_networks', lambda d: ({}, json.dumps(['frozen', d]))); C.main(args); res = json.load(open(out))
     with pytest.raises(FileExistsError):
         C.main(args)
     for c in E.TEST_CUBES:
@@ -263,5 +403,8 @@ def test_the_report_is_written_once_and_holds_every_setting(complete, tmp_path, 
             for s in E.PRIMARY[d]:
                 q = res['comparisons'][f'{c} {d} {s}']
                 assert set(q) == set(C.CLASSICAL + C.REGRESSORS[d]) and sum(map(len, res['wins_and_losses'][f'{c} {d} {s}'].values())) == len(q)
-                row = res['table'][f'{c} {d} {s}']['B_W']; assert row['network_calls'] == 1568 and row['seconds_per_cube'] == 1.0 and row['runs'] == 3
-    assert res['n_records'] == len(complete) and len(res['readings']) == len(C.READINGS) and 'M7:' in capsys.readouterr().out
+                row = res['table'][f'{c} {d} {s}']['B_W']; assert row['network_calls'] == 1568 and row['seconds_per_cube'] == 1.0
+                assert row['runs'] == len(E.SEEDS[d]) and set(res['run_sd'][f'{c} {d} {s}']) == {'B_W', *C.REGRESSORS[d]}
+    assert res['n_records'] == len(complete) and res['readings'] == list(C.readings(('F', 'V'))) and 'M7:' in capsys.readouterr().out
+    assert res['record_code_sha256'] == {'a.py': 'x'} and set(res['networks_sha256']) == set(res['datasets']) == {'F', 'V'} and len(res['limits']) == 4
+    assert res['runs']['F D_W_s43']['checkpoint_cm']['epoch'] == 51 and 'checkpoint_cm' not in res['runs']['F B_W_s43']

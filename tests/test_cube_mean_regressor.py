@@ -11,6 +11,7 @@ from data_loader.sensor_forward import guidance_operator
 from data_loader.sensor_model import load_sensor
 from model import wiener_diffusion as WD
 from model.cube_mean_regressor import CubeMeanRegressor, draw_sigma
+from scripts.sensor import p5_networks as P5
 from scripts.sensor import train_cube_mean_regressor as TR
 
 N, L = 8, 31
@@ -136,7 +137,8 @@ def test_field_draws_alone_teach_nothing(field):
     """far = 1: W is the conditional mean of the training items, whatever the patches are, so the correction stays small."""
     torch.manual_seed(0); m = CubeMeanRegressor(field, 1, 32, 1); H = operator(1, 3.0)[0]; c = two_clusters(m, 500)[0]
     m.fit(c, torch.sqrt(m.w) * torch.randn_like(c), [H], [H], ONE_STATE, seed=1, steps=400, batch=512, far=1.0, every=400, log=quiet)
-    s = torch.full((500,), 2.0, dtype=F64); Z = m.sensors([H]); i = torch.zeros(500, dtype=torch.long); a, p, Q = m.wiener(Z, i, m.simulate(Z, i, c, s, torch.randn_like(c)), s)
+    s = torch.full((500,), 2.0, dtype=F64); Z = m.sensors([H]); i = torch.zeros(500, dtype=torch.long)
+    a, p, Q = m.wiener(Z, i, m.simulate(Z, i, c, s, torch.randn_like(c)), s)
     add = m.correction(m.nets[0], a, p, Q).detach()
     assert float((add ** 2).sum(1).mean()) < 0.03 * float(((c[:, 0] - m.sw[0] * a[:, 0]) ** 2).sum(1).mean())
 
@@ -156,19 +158,44 @@ def test_operators_follow_the_random_sensor_rule(fake_sensor_root):
     assert 15 < sum(np.array_equal(H, one[0]) for H in got) < 45
 
 
-def test_the_script_writes_once(field, fake_sensor_root, tmp_path, monkeypatch):
-    """main() on synthetic coefficients: the file holds a loadable regressor, and a second run refuses to overwrite it."""
+@pytest.fixture
+def trainers(field, tmp_path, monkeypatch):
+    """Both trainers on synthetic coefficients, their official files and the manifest in tmp_path; the arguments of the regressors' one and of B_W's."""
     down = torch.linalg.pinv(torch.as_tensor(expand_matrix())); C = (down @ torch.einsum('bij,bj,bkj->bik', field.V, field.w, field.V) @ down.T).numpy()
-    prior, out = str(tmp_path / 'prior.npz'), str(tmp_path / 'r.pt')
-    np.savez(prior, kind=np.array(SM.KIND), mu=(down @ field.mu[0, :, 0, 0]).numpy(), C_bins=0.5 * (C + C.transpose(0, 2, 1)), bins=field.idx.reshape(N, N).numpy())
+    prior = str(tmp_path / 'prior.npz')
+    np.savez(prior, kind=np.array(SM.KIND), mu=(down @ field.mu[0, :, 0, 0]).numpy(), C_bins=0.5 * (C + C.transpose(0, 2, 1)),
+             bins=field.idx.reshape(N, N).numpy())
     for where, name, value in ((TR.N, 'spatial', lambda dom: ('config', prior)), (TR, 'load_config', lambda p: CONFIG), (TR, 'training_sha', lambda c: 'sha'),
                                (TR, 'N_SENSORS', 20), (TR, 'N_MONITOR', 10), (TR.DEV, 'clean_files', lambda dom, root: [f'P{i:03d}/{i}_1.mat' for i in range(200)]),
-                               (TR.T, 'train_files', lambda dom, root: ['a'] * 300),
-                               (TR.T, 'coefficients', lambda m, files, dev: m.coefficients(cubes(field, len(files), len(files))))):
+                               (TR.T, 'train_files', lambda dom, root: ['a'] * 300), (P5, 'SENSOR_DIR', str(tmp_path / 'sensor')),
+                               (TR.T, 'coefficients', lambda m, files, dev: m.coefficients(cubes(field, len(files), len(files)))),
+                               (TR, 'RESULTS_ROOT', str(tmp_path)), (TR.T, 'RESULTS_ROOT', str(tmp_path))):
         monkeypatch.setattr(where, name, value)
-    args = ['--dom', 'F', '--sensors', 'random', '--seed', '3', '--steps', '20', '--nets', '2', '--out', out, '--data_root', fake_sensor_root]; TR.main(args)
+    return dict(random=['--dom', 'F', '--sensors', 'random', '--seed', '3'], b_w=['--dom', 'F', '--seed', '3'])
+
+
+def test_the_script_writes_once(field, trainers, fake_sensor_root, tmp_path):
+    """main() on synthetic coefficients: the file holds a loadable regressor, and a second run refuses to overwrite it."""
+    out = str(tmp_path / 'r.pt'); args = trainers['random'] + ['--steps', '20', '--nets', '2', '--out', out, '--data_root', fake_sensor_root]; TR.main(args)
     st = torch.load(out, weights_only=False)
     assert len(st['nets']) == 2 and st['sensors'] == 'random' and st['random_sensor']['n_sensors'] == 20 and len(st['monitoring_loss']) == 2
     x = cubes(field, 1); assert CubeMeanRegressor.load(field, st).replace(x, reading(x, operator(8, 4.0), 0.1)).shape == x.shape
     with pytest.raises(FileExistsError):
         TR.main(args)
+
+
+def test_the_official_file_is_the_official_recipe(trainers, fake_sensor_root, tmp_path, monkeypatch):
+    """Without --out no option may differ; the file states the whole recipe; a frozen dataset trains nothing."""
+    root = ['--data_root', fake_sensor_root]
+    for main, args, other in ((TR.main, trainers['random'], ('steps', 'context', 'nets', 'far')), (TR.T.main, trainers['b_w'], ('context', 'nets'))):
+        for k in other:
+            with pytest.raises(ValueError, match=rf"\['{k}'\]: the part of section 4"):
+                main(args + root + [f'--{k}', '1'])
+    assert not (tmp_path / 'cube_mean').exists(); monkeypatch.setitem(P5.RECIPE, 'steps', 20); monkeypatch.setitem(P5.RECIPE, 'nets', 2)
+    TR.main(trainers['random'] + root); TR.T.main(trainers['b_w'] + root)
+    for path in (TR.regressor_file('F', 'random', 3), TR.T.mean_file('F', 3)):
+        st = torch.load(path, weights_only=False); assert path.startswith(str(tmp_path)) and dict(st, nets=len(st['nets']), n_train=9000).items() >= P5.RECIPE.items()
+    (tmp_path / 'sensor').mkdir(); (tmp_path / 'sensor' / 'p5_networks_F.json').write_text('{}')
+    for main, args in ((TR.main, trainers['random']), (TR.T.main, trainers['b_w'])):
+        with pytest.raises(FileExistsError, match='frozen for dataset F'):
+            main(args + root + ['--seed', '4', '--out', str(tmp_path / 'other.pt')])

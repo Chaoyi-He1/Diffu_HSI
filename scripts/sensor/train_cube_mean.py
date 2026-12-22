@@ -1,4 +1,5 @@
-"""Train the cube-mean networks of a B_W run (model/cube_mean.py): the 9,000 training patches of the dataset, monitoring loss on clean monitoring cubes. Minutes on a GPU or CPU.
+"""Train the cube-mean networks of a B_W run (model/cube_mean.py): the 9,000 training patches of the dataset, monitoring loss on clean monitoring cubes.
+Minutes on a GPU or CPU.
 
     python scripts/sensor/train_cube_mean.py --dom F --seed 42 --device cuda:2
 """
@@ -22,8 +23,7 @@ from model.cube_mean import CubeMean  # noqa: E402
 from model.diffusion_trainer import DiffusionTrainer  # noqa: E402
 from scripts.sensor import dev_wiener_diffusion as DEV  # noqa: E402
 from scripts.sensor import spatial_records as N  # noqa: E402
-
-CONTEXT, NETS = 4, 4
+from scripts.sensor.p5_networks import RECIPE, refuse_if_frozen, refuse_other_recipe  # noqa: E402
 
 
 def mean_file(dom, seed):
@@ -49,8 +49,9 @@ def coefficients(cm, files, device, batch=200):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--dom', required=True, choices=('F', 'V')); ap.add_argument('--seed', type=int, default=42); ap.add_argument('--device', default='cpu')
-    ap.add_argument('--context', type=int, default=CONTEXT); ap.add_argument('--nets', type=int, default=NETS); ap.add_argument('--out', default=''); ap.add_argument('--data_root', default=DATA_ROOT)
-    a = ap.parse_args(argv); out = a.out or mean_file(a.dom, a.seed)
+    ap.add_argument('--context', type=int, default=RECIPE['context']); ap.add_argument('--nets', type=int, default=RECIPE['nets'])
+    ap.add_argument('--out', default=''); ap.add_argument('--data_root', default=DATA_ROOT)
+    a = ap.parse_args(argv); refuse_if_frozen(a.dom); refuse_other_recipe(a); out = a.out or mean_file(a.dom, a.seed)
     if os.path.exists(out):
         raise FileExistsError(out)
     dev = torch.device(a.device); prior = N.spatial(a.dom)[1]
@@ -59,9 +60,11 @@ def main(argv=None):
     tr = WD.WienerDiffusionTrainer(field, dev, DiffusionTrainer(device=dev, n_timesteps=1000).alpha_bars); cm = CubeMean(field, a.context, n_nets=a.nets)
     clean = DEV.clean_files(a.dom, a.data_root); monitor = [os.path.join(a.data_root, f) for f in DEV.split(clean, 64, 96)[1]]      # the half that never scores a design
     files = train_files(a.dom, a.data_root); t0 = time.time(); c = coefficients(cm, files, dev)
-    kept = cm.fit(c, coefficients(cm, monitor, dev), (tr.s[0], tr.s[-1]), a.seed)
+    how = {k: RECIPE[k] for k in ('steps', 'far')}; kept = cm.fit(c, coefficients(cm, monitor, dev), (tr.s[0], tr.s[-1]), a.seed, **how)
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    torch.save(dict(cm.state(), dom=a.dom, seed=a.seed, monitoring_loss=kept, prior_sha256=file_sha256(prior), n_train=len(files), git_head=git_head(), seconds=time.time() - t0), out)
+    with open(out, 'xb') as f:                   # x: never over a file that was written, and perhaps frozen, meanwhile
+        torch.save(dict(cm.state(), dom=a.dom, seed=a.seed, monitoring_loss=kept, **how, prior_sha256=file_sha256(prior), n_train=len(files),
+                        git_head=git_head(), seconds=time.time() - t0), f)
     print(f'{out}: monitoring loss over the field {np.round(kept, 3).tolist()}, {time.time() - t0:.0f} s')
 
 
