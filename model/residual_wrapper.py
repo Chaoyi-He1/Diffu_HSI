@@ -38,7 +38,7 @@ class ResidualWrapper(nn.Module):
 
 
 MODES = ('residual', 'standard', 'standard_xhat', 'regress', 'residual_reg', 'varhead',
-         'uncond', 'cond_fam', 'regress_fam', 'varhead_fam', 'uncond_tt', 'uncond_w')
+         'uncond', 'cond_fam', 'regress_fam', 'varhead_fam', 'uncond_tt', 'uncond_w', 'uncond_w2')
 # residual      (B):  input [x_t, x0_hat], target (x - x0_hat) / sigma_d
 # standard      (A):  input  x_t,          target  x
 # standard_xhat (A'): input [x_t, x0_hat], target  x   -- B's inputs with A's target: controls for the spatially
@@ -58,9 +58,11 @@ MODES = ('residual', 'standard', 'standard_xhat', 'regress', 'residual_reg', 'va
 #                     cross-attention context of every block (as in the legacy models), not FiLM alone; target x
 # uncond_w      (spec 2026-12-22): the Wiener-centred unconditional prior (model/wiener_diffusion.py): input [x_t, c, e], c the Gaussian
 #                     field's denoised x_t and e its error SD per band, both made from x_t by the trainer; no measurement; target x
+# uncond_w2     (the same spec, ruling 1): uncond_w with inputs, output and loss in the field's principal spectral directions
 XR_MODES = ('residual_reg', 'varhead')                                  # the x0_hat slot holds x_r, ds.sigma_d is sigma_r
 FAM_MODES = ('cond_fam', 'regress_fam', 'varhead_fam')                  # the x0_hat slot holds x̂, the s_post slot s
-SENSOR_MODES = ('uncond', 'uncond_tt', 'uncond_w') + FAM_MODES                     # no sensor context (uncond_tt: time tokens); dict batches
+W_MODES = ('uncond_w', 'uncond_w2')                                      # Wiener-centred priors
+SENSOR_MODES = ('uncond', 'uncond_tt') + W_MODES + FAM_MODES           # no sensor context (uncond_tt: time tokens); dict batches
 CENTRED_MODES = ('residual', 'regress', 'residual_reg', 'varhead') + FAM_MODES   # target (x - centre) / sigma
 ONE_CALL_MODES = ('regress', 'varhead', 'regress_fam', 'varhead_fam')   # one deterministic call at t = REGRESS_T
 
@@ -73,8 +75,8 @@ def build_residual_model(mode, base_channels, spectral_channels=64, sensor_chann
     from model.u2net_hyperspectral import U2NetHyperspectral      # local import: u2net_hyperspectral must not import this module
     if mode not in MODES:
         raise ValueError(f'mode must be one of {MODES}, got {mode!r}')
-    use_x0_hat = mode in ('residual', 'standard_xhat', 'regress', 'uncond_w') + XR_MODES + FAM_MODES
-    use_s_post = mode in FAM_MODES + ('uncond_w',)
+    use_x0_hat = mode in ('residual', 'standard_xhat', 'regress') + W_MODES + XR_MODES + FAM_MODES
+    use_s_post = mode in FAM_MODES + W_MODES
     use_context = mode not in SENSOR_MODES
     extra = spectral_channels * (int(use_x0_hat) + int(use_s_post))
     net = U2NetHyperspectral(spectral_channels=spectral_channels, sensor_channels=sensor_channels,
@@ -99,7 +101,7 @@ def batch_to_cond(mode, batch, sigma_d, device):
     if isinstance(batch, dict):
         if mode not in SENSOR_MODES:
             raise ValueError(f'dict (sensor) batches need a mode in {SENSOR_MODES}, got {mode!r}')
-        if mode in ('uncond', 'uncond_tt', 'uncond_w'):
+        if mode in ('uncond', 'uncond_tt') + W_MODES:
             return mv(batch['x']), {'sensor': None}, None
         s_post = mv(batch['s_post'])
         return mv(batch['x']), {'sensor': None, 'x0_hat': mv(batch['x0_hat']), 's_post': s_post}, s_post

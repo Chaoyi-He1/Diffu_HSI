@@ -13,10 +13,6 @@ N, L, S = 8, 31, 6
 CPU = torch.device('cpu')
 
 
-def zero(x_t, cond, t):
-    return torch.zeros_like(x_t)
-
-
 @pytest.fixture(scope='module')
 def world():
     rng = np.random.default_rng(0)
@@ -89,21 +85,113 @@ def test_dihedral_commutes_with_the_denoiser(world):
     assert d.shape == x.shape and torch.allclose(d.sum((2, 3)), x.float().sum((2, 3)), atol=1e-3)
 
 
+@pytest.mark.parametrize('sigma,steps', [(0.02, 50), (0.002, 12)])
 @pytest.mark.parametrize('kind', ['sequential', 'snapshot'])
-def test_untrained_samples_are_draws_of_Ws_posterior(world, kind):
-    """Mean and variance of 400 draws against the exact posterior of W."""
-    sigma, n = 0.02, 400; x = cubes(world, 1); mask = mosaic(1) if kind == 'snapshot' else None
+def test_untrained_samples_are_draws_of_Ws_posterior(world, kind, sigma, steps):
+    """Mean and variance of 400 draws against the exact posterior of W: no step error, also with few steps and little noise."""
+    n = 400; x = cubes(world, 1); mask = mosaic(1) if kind == 'snapshot' else None
     y = reading(world, x, sigma, mask=mask); H, b = world['op']
     want, sd = SM.spatial_maps(world['post'], y[0].permute(1, 2, 0).numpy(), None if mask is None else mask[0].permute(1, 2, 0).numpy(), sigma)
     m = WD.FieldMeasurement(H, b, y.expand(n, -1, -1, -1), sigma, None if mask is None else mask.expand(n, -1, -1, -1))
-    d = WD.sample(zero, world['tr'], m, (n, 64, N, N), 100, 0, clamp=None)
+    d = WD.sample(WD.zero_net, world['tr'], m, range(n), steps, clamp=None)
     got, gsd = d.mean(0).permute(1, 2, 0).numpy(), d.std(0).permute(1, 2, 0).numpy()
-    assert np.sqrt(np.mean(((got - want) / sd) ** 2)) < 0.12            # 1 / sqrt(400) = 0.05 plus the step error
-    assert abs(np.sqrt(np.mean(gsd ** 2) / np.mean(sd ** 2)) - 1) < 0.06
+    assert np.sqrt(np.mean(((got - want) / sd) ** 2)) < 0.08            # 1 / sqrt(400) = 0.05
+    assert abs(np.sqrt(np.mean(gsd ** 2) / np.mean(sd ** 2)) - 1) < 0.05        # the largest frequency bin has few coefficients: 400 draws give 2 %
+
+
+@pytest.mark.parametrize('name', ['flower', 'drive'])
+@pytest.mark.parametrize('snr,kind', [(60, 'sequential'), (20, 'sequential'), (60, 'snapshot')])
+def test_untrained_samples_on_the_real_fields(name, snr, kind):
+    """The spread of one draw over a 64 x 64 cube, per band, against W's exact posterior SD, and CG at the hardest setting."""
+    import os
+    from data_loader.sensor_forward import sigma_from_snr
+    from data_loader.sensor_model import load_sensor
+    from data_loader.warmstart_paths import DATA_ROOT, RESULTS_ROOT
+    path = os.path.join(RESULTS_ROOT, f'spatial_prior_{name}.npz')
+    if not os.path.exists(path):
+        pytest.skip('the spatial priors are not in git')
+    z = np.load(path, allow_pickle=False); p = {k: z[k] for k in ('kind', 'mu', 'C_bins', 'bins')}; f = WD.WienerField(p, CPU)
+    tr = WD.WienerDiffusionTrainer(f, CPU, DiffusionTrainer(device=CPU, n_timesteps=1000).alpha_bars)
+    H, b = guidance_operator(load_sensor('device1', DATA_ROOT)['R'], expand_matrix()); H, b = np.asarray(H), np.asarray(b)
+    g = torch.Generator().manual_seed(0)
+    x = f.mu + f.idct(f.spectral(torch.randn((1, 64, 4096), generator=g, dtype=torch.float64), torch.sqrt(f.w)[None]))
+    y = torch.einsum('oc,bchw->bohw', torch.as_tensor(H), x) + torch.as_tensor(b)[None, :, None, None]
+    sigma = float(y.pow(2).mean().sqrt()) * 10 ** (-snr / 20)
+    y = y + sigma * torch.randn(y.shape, generator=g, dtype=torch.float64)
+    mask = None if kind == 'sequential' else torch.eye(30, dtype=torch.float64)[torch.randint(0, 30, (4096,), generator=g)].T.reshape(1, 30, 64, 64)
+    m = WD.FieldMeasurement(H, b, y if mask is None else y * mask, sigma, mask)
+    if kind == 'snapshot':                                              # one conditioning at the first and one at a middle step
+        for step in (999, 300):
+            e = f.error_eig(tr.s[[step]]); a = WD.condition(f, m, f.mu.expand_as(x), e); c = WD.condition(f, m, f.mu.expand_as(x), e, tol=1e-7)
+            assert float((a - c).abs().max()) < 2e-3
+        return
+    S = (f.V * f.w[:, None, :]) @ f.V.transpose(1, 2); PH = S @ torch.as_tensor(H).T
+    post = S - PH @ torch.linalg.solve(torch.as_tensor(H) @ PH + sigma ** 2 * torch.eye(30, dtype=torch.float64), PH.transpose(1, 2))
+    d = f.dct(WD.sample(WD.zero_net, tr, m, [0], 50, clamp=None) - WD.wiener(f, m))[0]
+    lam, Q = torch.linalg.eigh(0.5 * (post + post.transpose(1, 2))); live = lam > 1e-7 * lam.amax(1, keepdim=True)
+    z2 = torch.einsum('ncj,cn->nj', Q[f.idx], d) ** 2 / lam[f.idx].clamp(min=1e-300) * live[f.idx]       # whitened: 1.0 each on average
+    assert abs(float(z2.sum() / live[f.idx].sum()) - 1) < 0.015         # 1e5 coefficients: SD 0.0045
+    top = live & (lam.cumsum(1) > 0.5 * lam.sum(1, keepdim=True))        # the widest directions of every bin on their own
+    assert abs(float((z2 * top[f.idx]).sum() / top[f.idx].sum()) - 1) < 0.05
+
+
+def test_the_point_estimate_with_an_untrained_network_is_W(world):
+    x = cubes(world, 3); y = reading(world, x, 0.01); m = WD.FieldMeasurement(*world['op'], y, 0.01)
+    est, d = WD.posterior(WD.zero_net, world['tr'], m, 2, 10, clamp=None)
+    torch.testing.assert_close(est, WD.wiener(world['field'], m), atol=1e-9, rtol=0)
+    alone = WD.sample(WD.zero_net, world['tr'], WD.FieldMeasurement(*world['op'], y[2:], 0.01), [7919 * 2], 10, clamp=None)
+    torch.testing.assert_close(alone[0], d[0, 2], atol=1e-9, rtol=0)    # a cube's draw does not depend on its batch
+
+
+# ------------------------------------------------------------------------------------------------ uncond_w2
+@pytest.fixture(scope='module')
+def spectral(world):
+    return WD.SpectralWienerTrainer(world['field'], CPU, world['tr'].alpha_bars)
+
+
+def noisy(tr, x, t, seed=0):
+    ab = tr.alpha_bars[t][:, None, None, None]
+    return torch.sqrt(ab) * x + torch.sqrt(1 - ab) * torch.randn(x.shape, generator=torch.Generator().manual_seed(seed), dtype=torch.float64)
+
+
+def test_spectral_inputs_and_loss_have_unit_size(world, spectral):
+    tr, x = spectral, cubes(world, 600)
+    assert tr.K == L and torch.allclose(tr.omega.sum(1), torch.ones(1000, dtype=torch.float64))
+    for step in (0, 60, 300, 800):
+        t = torch.full((600,), step); x_t = noisy(tr, x, t, step)
+        c, a, b, l = tr.inputs(x_t, t)
+        torch.testing.assert_close(c, tr.field.denoise(x_t / torch.sqrt(tr.alpha_bars[step]), tr.s[t]), atol=1e-9, rtol=0)
+        assert a.shape == x.shape and float(a[:, tr.K:].abs().max()) == 0
+        assert float(((a[:, :tr.K] ** 2).mean((0, 2, 3)) - 1).abs().max()) < 0.12
+        parts = tr.parts(torch.zeros(600, tr.K, N, N), x, c, t).mean(0)
+        assert float((parts - 1).abs().max()) < 0.12, (step, parts)      # an untrained network scores 1.0 in every part
+
+
+def test_spectral_loss_is_zero_for_the_true_residual_and_denoise_agrees(world, spectral):
+    tr, x = spectral, cubes(world, 4).float(); t = torch.tensor([0, 100, 400, 900]); x_t = noisy(tr, x.double(), t)
+    c = tr.inputs(x_t, t)[0]; r = tr.coords(x.double() - c) / tr.e[t][:, :, None, None]
+    oracle = lambda a, cond, tt: torch.nn.functional.pad(r, (0, 0, 0, 0, 0, 64 - tr.K))
+    assert float(tr.parts(r, x, c, t).max()) < 1e-9
+    assert float((tr.denoise(oracle, x_t, t) - x).abs().max()) < 1e-3   # the K directions hold everything the field knows
+    torch.testing.assert_close(tr.denoise(WD.zero_net, x_t, t), c)
+
+
+def test_spectral_levels_cover_step_zero(spectral):
+    torch.manual_seed(0); t = spectral.draw_t(200000); s = spectral.s[t]
+    assert int((t == 0).sum()) > 100 and abs(float((s < 1.0).double().mean()) - 0.7) < 0.01
+
+
+def test_spectral_training_step(world):
+    from model.residual_wrapper import SENSOR_MODES, build_residual_model
+    assert 'uncond_w2' in SENSOR_MODES
+    bins = SM.radial_bins(16, 16); p = dict(world['prior'], bins=bins, C_bins=np.stack([world['prior']['C_bins'][min(b, 3)] for b in range(bins.max() + 1)]))
+    tr = WD.SpectralWienerTrainer(WD.WienerField(p, CPU), CPU, world['tr'].alpha_bars); m = build_residual_model('uncond_w2', 8)
+    loss, info = tr.get_loss(m, torch.randn(2, 64, 16, 16) * 0.1); loss.backward()
+    assert torch.isfinite(loss) and info['parts'].shape == (2, 3) and all(torch.isfinite(q.grad).all() for q in m.parameters() if q.grad is not None)
 
 
 def test_error_ratio_of_the_field_itself_is_one(world):
-    rho = WD.error_ratio(zero, world['tr'], [cubes(world, 200, seed=s) for s in (5, 6)], [0, 100, 400, 999])
+    rho = WD.error_ratio(WD.zero_net, world['tr'], [cubes(world, 200, seed=s) for s in (5, 6)], [0, 100, 400, 999])
     assert rho.shape == (1000, world['field'].nb)
     assert float((rho[[0, 100, 400, 999]].mean(1) - 1).abs().max()) < 0.12
 

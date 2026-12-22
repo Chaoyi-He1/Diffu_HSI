@@ -82,3 +82,30 @@ recommendation of diffusion for that dataset. Settings where B_W loses are liste
 ## 7. Cost
 
 Pilot: 2 trainings of about 6 h, about 1 GPU h of evaluation. Section 4: 10 trainings, about 60 GPU h, only after the gate and after the user has seen the pilot.
+
+## 8. Rulings
+
+Three independent reviews of commit be89750 came back at 04:40 UTC on 2026-12-22, while the first two trainings were at epoch 53 of 100. **What had been looked at by then:** the reviewers had scored
+mid-training checkpoints (epochs 7-40) of B_W and D_W on 6 to 32 of the 68 calibration cubes with 2 draws. No test cube was opened. The rulings below were written with those numbers known; they are
+quoted where they mattered.
+
+**Ruling 1 (development before the pilot).** The first two trainings (`uncond_w`, "version 1") are development runs, not the pilot. The design is now developed on **monitoring cubes only**
+(`scripts/sensor/dev_wiener_diffusion.py`): on flowers the 248 monitoring cubes whose source image is in neither the calibration nor the test set, on HSI-Drive the monitoring cubes without the
+calibration cubes (same recording runs: HSI-Drive has no others). Half of the clusters measure rho, the other half scores RMSE / W at device 1 (60, 40, 30, 20 dB) and device 2 (30 dB). When the design is
+fixed, it is written here, and the pilot of section 3 scores it **once** on the calibration cubes. This replaces the "one revision after the pilot": after the pilot nothing is revised.
+D_W is scored on the same development cubes, so every comparison made on the way is on record in `Diffu_results/logs_p5/dev/dev.jsonl`.
+
+**Ruling 2 (version 2 of the network's coordinates, `--mode uncond_w2`).** Confirmed on the development cubes at epoch 53-54 (60 dB): version 1 improves the four strongest spectral directions, leaves directions
+9 and up at 0.96-1.02 of W's error energy, and does not improve the cube mean (frequency bin 0: 1.01-1.10), although directions 5 and up hold most and bin 0 holds 22-38 % of W's error energy. Cause: the
+loss is scaled per band, where the strong directions dominate, and bin 0 is one coefficient in 4096. Version 2 is the same prior, denoiser formula, network and training set with
+
+- inputs, output and loss in the field's principal spectral directions, each scaled to its own size (31 on flowers, 25 on HSI-Drive); the noise-carrying input is x_t / sqrt(ab) - c instead of x_t;
+- loss = pixel error (direction weights: half even, half by error energy) + 0.2 x whitened error of bin 0 + 0.2 x that of bins 1-3, divided by 1.4, so 1.0 is still W; the minimiser is still the conditional mean;
+- 70 % of the noise levels log-uniform below 50 % of the range, 30 % above; step 0 is now drawn.
+
+It is adopted if its mean log RMSE / W over the five development settings and both datasets is below version 1's at the same epoch rule; both are reported.
+
+**Ruling 3 (sampler).** The deterministic path returned draws that were too narrow (SD 0.87-0.95 of W's posterior with an untrained network, from 60 to 20 dB), so "exact draws" in section 2 was wrong. Now x_0 is drawn
+from N(D, rho E) given the reading at every step, x_prev from the exact q(x_prev | x_t, x_0), and the last x_0 is returned: with an untrained network the draws have W's posterior mean and covariance at any number of
+steps (tested on both real fields). The zero-network draw of the point estimate uses the same noise, rho = 1. The estimate targets the sampler's mean; x_0 | x_t is still approximated by a Gaussian, so a network that
+is better than its B_W result shows is possible. Conjugate gradients: tolerance 1e-5, up to 20000 iterations (500 failed at 60 and 40 dB in snapshot mode).

@@ -9,8 +9,8 @@ has a closed-form denoiser at every noise level. The network learns only what th
     D(x_t) = c(x_t) + e(s) * net([x_t, c, e], t)                e: the error's SD per band, averaged over the frequencies
 
 so the L2 loss on (x - c) / e is the mean squared error in units of W's own (1.0 = W), and an untrained network (zero output) is
-the Gaussian field itself. The sampler conditions x_0 | x_t ~ N(D(x_t), rho E(s)) exactly on y = H x + b + noise at every step; with an
-untrained network its draws are draws of W's posterior. rho (level x bin) is the trained denoiser's error energy over E's.
+the Gaussian field itself. The sampler draws x_0 | x_t, y from N(D(x_t), rho E(s)) conditioned exactly on y = H x + b + noise at every step; with
+an untrained network its draws are draws of W's posterior. rho (level x bin) is the trained denoiser's error energy over E's.
 Cubes are [B, 64, H, W] on the trainer scale; the linear algebra is float64.
 """
 import numpy as np
@@ -75,8 +75,8 @@ class WienerField:
 
 
 class WienerDiffusionTrainer:
-    """Training interface of DiffusionTrainer (get_loss) for --mode uncond_w. The noise level is log-uniform in s over the VP schedule; while
-    training, every cube is flipped / transposed at random (the field is radially symmetric, so its denoiser commutes with that)."""
+    """Training interface of DiffusionTrainer (get_loss) for --mode uncond_w. The noise level is log-uniform in s over the VP schedule (step 0
+    itself is never drawn: kept as the first pilot was trained); while training, every cube is flipped / transposed at random (the field is radially symmetric, so its denoiser commutes with that)."""
 
     prediction_type, loss_type = 'x0', 'l2'
 
@@ -126,6 +126,94 @@ class WienerDiffusionTrainer:
         return per.mean(), dict(loss=per.mean().detach(), per_sample=per.detach(), t=t)
 
 
+class SpectralWienerTrainer(WienerDiffusionTrainer):
+    """--mode uncond_w2 (spec 2026-12-22, ruling 1): the same Gaussian denoiser c and the same network, with the network's inputs, output and loss in
+    the K principal spectral directions u_k of the field's pixel covariance, each scaled to its own size:
+
+        inputs  U^T (x_t / sqrt(ab) - c) / d_k,   U^T (c - mu) / sqrt(lambda_k),   log(e_k / sqrt(lambda_k)) / 3
+        D(x_t) = c + U diag(e_k) net
+
+    lambda_k, e_k^2 and d_k^2 are the variances along u_k of the field, of c's error and of the removed noise, averaged over the frequencies. The loss
+    sums three parts, each 1.0 for an untrained network (so is their weighted mean): the pixel error per direction (half of the weight even over the
+    directions, half by their error energy), and the whitened error of frequency bin 0 (the cube mean) and of bins 1-3. Levels: LOW_SHARE of the draws
+    log-uniform on s below S_SPLIT (50 % of the range), the rest log-uniform above."""
+
+    LOW_SHARE, S_SPLIT, W_BIN0, W_BINS13 = 0.7, 1.0, 0.2, 0.2
+
+    def __init__(self, field, device, alpha_bars, augment=True):
+        super().__init__(field, device, alpha_bars, augment)
+        f = field; share = f.count / f.count.sum()
+        lam, U = torch.linalg.eigh(torch.einsum('n,nij,nj,nkj->ik', share, f.V, f.w, f.V))
+        self.K = int((lam > 1e-8 * lam[-1]).sum())
+        self.lam, self.U = lam.flip(0)[:self.K], U.flip(1)[:, :self.K]                    # [K], [C, K]
+        P = torch.einsum('ck,ncj->nkj', self.U, f.V) ** 2 * share[:, None, None]           # weight of the bin's eigenvalue j in direction k
+        s2 = (self.s ** 2)[:, None, None]; tot = f.w[None] + s2
+        on_k = lambda g: torch.einsum('nkj,tnj->tk', P, g)
+        self.e, self.d = torch.sqrt(on_k(s2 * f.w[None] / tot)), torch.sqrt(on_k(s2 ** 2 / tot))   # [T, K]
+        self.omega = 0.5 / self.K + 0.5 * self.e ** 2 / (self.e ** 2).sum(1, keepdim=True)          # sums to 1
+        self.low = [(f.idx == 0).nonzero()[:, 0], ((f.idx > 0) & (f.idx < 4)).nonzero()[:, 0]]
+        self.live = f.w > 1e-8 * f.w.max(1, keepdim=True).values                          # [nb, C]: the directions a bin has at all
+
+    def draw_t(self, n):
+        ls = torch.log(self.s); f = dict(device=self.device, dtype=torch.float64); cut = float(np.log(self.S_SPLIT))
+        lo = torch.rand(n, **f) < self.LOW_SHARE; r = torch.rand(n, **f)
+        u = torch.where(lo, ls[0] + (cut - ls[0]) * r, cut + (ls[-1] - cut) * r)
+        i = torch.searchsorted(ls, u).clamp(1, self.n_timesteps - 1)
+        return torch.where(u - ls[i - 1] < ls[i] - u, i - 1, i)                            # the nearest step: step 0 is drawn too
+
+    def coords(self, v):
+        return torch.einsum('ck,bchw->bkhw', self.U, v)
+
+    def inputs(self, x_t, t):
+        """(c float64, the three network inputs float32, zero-padded from K to C channels)."""
+        ab, s = self.alpha_bars[t], self.s[t]; x_over = x_t.double() / _v(torch.sqrt(ab), x_t)
+        c = self.field.denoise(x_over, s); sl = torch.sqrt(self.lam)
+        q = self.coords(x_over - c) / self.d[t][:, :, None, None]
+        m = self.coords(c - self.field.mu) / sl[None, :, None, None]
+        l = (torch.log(self.e[t] / sl) / 3.0)[:, :, None, None].expand_as(q)
+        pad = lambda a: torch.nn.functional.pad(a.float(), (0, 0, 0, 0, 0, self.field.C - self.K))
+        return c, pad(q), pad(m), pad(l)
+
+    def _net(self, model, a, b, l, t):
+        return model(a, dict(sensor=None, x0_hat=b, s_post=l), t)[:, :self.K]
+
+    def denoise(self, model, x_t, t):
+        c, a, b, l = self.inputs(x_t, t)
+        return c + torch.einsum('ck,bkhw->bchw', self.U, self.e[t][:, :, None, None] * self._net(model, a, b, l, t).double())
+
+    def parts(self, r, x, c, t):
+        """[B, 3]: the loss parts (pixels, bin 0, bins 1-3) of the output r for the clean cubes x."""
+        e = self.e[t][:, :, None, None]
+        delta = r.double() - self.coords(x.double() - c) / e
+        pix = (self.omega[t] * (delta ** 2).mean((2, 3))).sum(1)
+        f = self.field; z = f.dct(e * delta)                                              # [B, K, HW]: the error's coefficients
+        ev, out = f.error_eig(self.s[t]), [pix]
+        for sel in self.low:
+            b = f.idx[sel]; ok = self.live[b].double()                                    # [n, C]
+            v = torch.einsum('ncj,ck,bkn->bnj', f.V[b], self.U, z[:, :, sel])
+            out.append((v ** 2 / ev[:, b].clamp(min=1e-300) * ok).sum((1, 2)) / ok.sum())
+        return torch.stack(out, 1)
+
+    def get_loss(self, model, x_0, cond=None, t=None, *, loss_in_fp32=True):
+        x = x_0.float().to(self.device)
+        if self.augment and getattr(model, 'training', False):
+            x = self.dihedral(x)
+        t = self.draw_t(x.shape[0]) if t is None else t
+        ab = self.alpha_bars[t]
+        x_t = _v(torch.sqrt(ab), x) * x.double() + _v(torch.sqrt(1.0 - ab), x) * torch.randn_like(x).double()
+        with torch.no_grad(), torch.autocast(self.device.type, enabled=False):
+            c, a, b, l = self.inputs(x_t, t)
+        r = self._net(model, a, b, l, t)
+        with torch.autocast(self.device.type, enabled=False):
+            parts = self.parts(r.float(), x, c, t)
+            w = torch.tensor([1.0, self.W_BIN0, self.W_BINS13], device=self.device, dtype=torch.float64)
+            per = (parts @ w / w.sum()).float()
+        return per.mean(), dict(loss=per.mean().detach(), per_sample=per.detach(), t=t, parts=parts.detach())
+
+
+W_TRAINERS = dict(uncond_w=WienerDiffusionTrainer, uncond_w2=SpectralWienerTrainer)
+
+
 # ----------------------------------------------------------------------------- guided sampling
 class FieldMeasurement:
     """y = (H x + b + sigma n) on the measured entries (mask [B, O, H, W] of 0 / 1, None = every state of every pixel)."""
@@ -143,11 +231,14 @@ class FieldMeasurement:
         return self.m(self.y - torch.einsum('oc,bchw->bohw', self.H, x))
 
 
-def condition(field, meas, x0, g, tol=1e-6, max_iter=500):
-    """The mean of N(x0, P) given the measurement, P = V diag(g) V^T per frequency (g [B, nb, C]). Every state of every pixel measured: one
+def condition(field, meas, x0, g, tol=1e-5, max_iter=20000, noise=None):
+    """The mean of N(x0, P) given the measurement, P = V diag(g) V^T per frequency (g [B, nb, C]); noise: standard normal, added to the reading
+    in units of its SD (with x0 perturbed by the prior's covariance the result is a draw from the conditional). Every state of every pixel measured: one
     small system per frequency bin. Otherwise conjugate gradients on (M H P H^T M + sigma^2) a = r, preconditioned by the fully measured
     system scaled to the measured share."""
     H, s2, r = meas.H, meas.sigma2, meas.resid(x0)
+    if noise is not None:
+        r = r + meas.m(noise) * s2 ** 0.5
     O, V = H.shape[0], field.V
     P = torch.einsum('bij,nbj,bkj->nbik', V, g, V)                                       # [B, nb, C, C]
     PHt = P @ H.T                                                                        # [B, nb, C, O]
@@ -182,29 +273,58 @@ def step_grid(trainer, n_steps):
     return sorted(set(t.tolist()) | {0, len(ls) - 1}, reverse=True)
 
 
+def _noise(shape, gens, device):
+    return torch.stack([torch.randn(shape[1:], generator=g, device=device, dtype=torch.float64) for g in gens])
+
+
 @torch.no_grad()
-def sample(model, trainer, meas, shape, n_steps, seed, rho=None, clamp=(-1.0, 1.0)):
-    """One posterior draw per cube: the deterministic (DDIM) path with E[x0 | x_t, y] in place of E[x0 | x_t]. rho: None or the
-    [T, nb] ratio of the trained denoiser's error energy to the Gaussian one's."""
-    f, gen = trainer.field, torch.Generator(device='cpu').manual_seed(int(seed))
+def sample(model, trainer, meas, seeds, n_steps, rho=None, clamp=(-1.0, 1.0), **cg):
+    """One posterior draw per cube; seeds: one integer per cube (a cube's draw does not depend on its batch). At every step x_0 is drawn
+    from N(D(x_t), rho E) given the measurement (perturb the prior mean and the reading, then condition once) and x_prev from the exact
+    q(x_prev | x_t, x_0); the last x_0 is returned. Conditioning is exact for the field itself, so with an untrained network the draws have
+    W's posterior mean and covariance at any number of steps. rho: None or the [T, nb] ratio of the trained denoiser's error energy to
+    the Gaussian one's. The noise does not depend on the network: draws of two networks with the same seeds are coupled."""
+    f = trainer.field; shape = (len(seeds), f.C, f.H, f.W)
+    gens = [torch.Generator(device=trainer.device).manual_seed(int(k)) for k in seeds]
     ts = step_grid(trainer, n_steps)
     trainer.last_nfe = len(ts)
-    x = torch.randn(shape, generator=gen, dtype=torch.float64).to(trainer.device)          # s(T - 1) >> the field's SD
+    x = _noise(shape, gens, trainer.device)                                                # s(T - 1) is above the field's largest SD
     for i, step in enumerate(ts):
         t = torch.full((shape[0],), step, device=trainer.device, dtype=torch.long)
         g = f.error_eig(trainer.s[t])
         if rho is not None:
             g = g * rho[step].to(g)[None, :, None]
-        x0 = condition(f, meas, trainer.denoise(model, x, t), g)
+        x0 = trainer.denoise(model, x, t) + f.idct(f.spectral(f.dct(_noise(shape, gens, trainer.device)), torch.sqrt(g)))
+        x0 = condition(f, meas, x0, g, noise=_noise(meas.y.shape, gens, trainer.device), **cg)
         if i + 1 == len(ts):
             return x0 if clamp is None else x0.clamp(*clamp)
-        ab, prev = trainer.alpha_bars[step], trainer.alpha_bars[ts[i + 1]]
-        eps = (x - torch.sqrt(ab) * x0) / torch.sqrt(1.0 - ab)
-        x = torch.sqrt(prev) * x0 + torch.sqrt(1.0 - prev) * eps
+        ab, prev = trainer.alpha_bars[step], trainer.alpha_bars[ts[i + 1]]; al = ab / prev
+        x = (torch.sqrt(prev) * (1 - al) * x0 + torch.sqrt(al) * (1 - prev) * x) / (1 - ab) \
+            + torch.sqrt((1 - al) * (1 - prev) / (1 - ab)) * _noise(shape, gens, trainer.device)
 
 
-def draws(model, trainer, meas, shape, K, n_steps, rho=None, clamp=(-1.0, 1.0)):
-    return torch.stack([sample(model, trainer, meas, shape, n_steps, k, rho, clamp) for k in range(K)])
+def zero_net(x_t, cond, t):
+    """The untrained network: the Gaussian field alone."""
+    return torch.zeros_like(x_t)
+
+
+def wiener(field, meas, **cg):
+    """W: the posterior mean of the field."""
+    n = len(meas.y)
+    return condition(field, meas, field.mu.expand(n, -1, field.H, field.W), field.w[None].expand(n, -1, -1), **cg)
+
+
+def posterior(model, trainer, meas, K, n_steps, rho=None, first=0, clamp=(-1.0, 1.0), **cg):
+    """(point estimate, [K, B, C, H, W] raw draws). Point estimate: W + mean over the K seeds of (draw with the network - draw with the zero network
+    from the same noise). The second draw has mean W exactly, so this has the expectation of the plain mean of the draws and far less noise."""
+    n = len(meas.y); W = wiener(trainer.field, meas, **cg); d, acc = [], 0.0
+    for k in range(first, first + K):
+        seeds = [1_000_003 * k + 7919 * i for i in range(n)]
+        a = sample(model, trainer, meas, seeds, n_steps, rho, None, **cg)
+        acc = acc + (a - sample(zero_net, trainer, meas, seeds, n_steps, None, None, **cg)) / K
+        d.append(a if clamp is None else a.clamp(*clamp))
+    est = W + acc
+    return (est if clamp is None else est.clamp(*clamp)), torch.stack(d)
 
 
 @torch.no_grad()
