@@ -157,3 +157,24 @@ a cube-mean part.
   "one network trained for many sensors"; the text must say so. Its epoch is chosen by the loss on the clean monitoring cubes read under **its own training rule** (fixed draws), because the device-1 loss says nothing about other sensors.
 - Epoch rule for every other network: the lowest loss of its own kind on the clean monitoring cubes (ruling 4), recomputed from the saved checkpoints; no averaging of weights (on the development cubes the average of epochs 91-100 of D_W
   was within 0.7 % of epoch 100, in both directions).
+
+**Ruling 9 (corrections to section 4 after three reviews of its code, 2026-12-22 09:45 UTC; no pilot score and no test record exists).** The reviews rewrote the scores independently (agreement 1e-4 or better) and found the
+statistics sound, but the following had to change.
+
+- *Text of the second headline.* M4 bounds B_W's loss against a regressor, not the regressor's loss against B_W, so "a regressor is within 5 % or better" was not something it shows. With M1-M4 but without a win over every regressor on the
+  training sensor on both datasets the headline is now: "On flowers, one diffusion prior is the better choice when the sensor changes, also against one regressor trained for many sensors (D_WR); on the training sensor it is at most
+  5 % less accurate than every regressor, on both datasets", followed by the numbers of M3a, M3b and M4. The first headline is unchanged and also carries the numbers of M1-M4.
+- *Rows.* M4 gets one sentence per dataset, M5 one per dataset and part ((a) the Gaussian field around B_W's own estimate, (b) the regressors); the headline still needs both datasets. A sentence that holds gives its size.
+- *M6* is judged against the registered opponents only (W, W_mix, every regressor with a Gaussian error field). The Gaussian field around B_W's own estimate is reported next to it and decides nothing.
+- *Readings where ruling 6 is silent, the hardest one on B_W each time:* M5 at device 1, mean of the four SNRs; "the best regressor" is every regressor, each must be beaten; M7 at 40 dB and at 20 dB, each against every opponent; Gaussians are
+  clamped to the range like the draws; the draws moved to the estimate are 1.6 % too narrow because their own mean is taken out, which is corrected; on the changed sensors (flowers only) a method's seed variance is that of its own runs.
+- *The regressors with a cube-mean part choose their own epoch:* the lowest loss after the cube mean has been replaced, on the same clean cubes and fixed readings (sequential ones only: the part reads no others). With the epoch of the bare
+  network one of three flower runs lost 1.8 % (epoch 17 instead of 85), which would have favoured B_W.
+- *Frozen networks.* Before the first test cube of a dataset is read, `sensor/p5_networks_<dataset>.json` is written once: the chosen epochs and the sha256 of every checkpoint, cube-mean file, mixture and prior of every method. Every record is
+  checked against it, records made by different versions of the code are refused, and the scripts that choose epochs or train cube-mean parts refuse to run for a frozen dataset.
+- *Seed variance:* pooled over the two datasets as ruling 6 says; the interval with each dataset's own runs is printed next to it, and a verdict that depends on the choice is marked.
+- *A gate that opens on one dataset only:* section 4 is run on that dataset, its rows are written (M1 or M2, its part of M4 and M5, and M3, M7 if it is flowers), there is no headline.
+- *Power with 3 runs per method* (simulated with the scatter of the development cubes): M3b is found in 31 % of cases if B_W is truly 2 % better than the best regressor on the changed sensors, 69 % at 3 %, 86 % at 4 %; with 5 runs 45 %, 85 %, 98 %. More cubes
+  hardly help. The number of runs per method and dataset is fixed by a ruling before the first training of D_WA or D_WR starts, and is the same for all methods of a dataset.
+- *Development look, on record:* one review scored version 3 at epoch 44 on 64 clean flower monitoring cubes under all 15 changed sensors (4 draws): B_W over D_W with its cube-mean part 0.960, over D_W 0.909, over W 0.858, over W_mix 0.831. Most of the gain
+  over the regressor comes from 5 states (0.81, 0.91) and device 2 (0.94); on the other 12 sensors it is 0.95-1.005.
