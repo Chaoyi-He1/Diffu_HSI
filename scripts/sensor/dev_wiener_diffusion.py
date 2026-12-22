@@ -106,13 +106,14 @@ def energies(field, U, a, b):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--dom', required=True, choices=('F', 'V')); ap.add_argument('--runs', nargs='+', required=True, help='run:epoch or run:first-last (averaged weights); @seed adds the cube-mean networks of that seed')
+    ap.add_argument('--dom', required=True, choices=('F', 'V')); ap.add_argument('--runs', nargs='+', required=True, help='run:epoch or run:first-last (averaged weights); @seed adds the cube-mean networks of that seed (B_W: train_cube_mean.py; a regressor: train_cube_mean_regressor.py, device 1)')
     ap.add_argument('--device', default='cuda:0'); ap.add_argument('--out', required=True); ap.add_argument('--data_root', default=DATA_ROOT)
     ap.add_argument('--n_dev', type=int, default=64); ap.add_argument('--n_rho', type=int, default=96); ap.add_argument('--K', type=int, default=4)
     ap.add_argument('--steps', type=int, default=50); ap.add_argument('--batch', type=int, default=64)
     ap.add_argument('--settings', nargs='+', default=['device1:60', 'device1:40', 'device1:30', 'device1:20', 'device2:30']); ap.add_argument('--tag', default='')
     ap.add_argument('--rho', default='measured', choices=('measured', 'one'))
     a = ap.parse_args(argv)
+    from model.cube_mean_regressor import CubeMeanRegressor; from scripts.sensor.train_cube_mean_regressor import regressor_file                # they import this module
     dev = torch.device(a.device); torch.backends.cuda.matmul.allow_tf32 = True
     files = clean_files(a.dom, a.data_root); score, rho_files = split(files, a.n_dev, a.n_rho)
     print(f'{a.dom}: {len(files)} clean monitoring cubes; scored {len(score)} ({len(set(map(source_image, score)))} clusters), rho {len(rho_files)}', flush=True)
@@ -123,13 +124,15 @@ def main(argv=None):
     trainers = {m: T(field, dev, ab) for m, T in WD.W_TRAINERS.items()}; U = trainers['uncond_w3'].U
     nets = []
     for r in a.runs:
-        run, ep = r.rsplit(':', 1); ep, _, cm = ep.partition('@'); net, mode = load_net(run, ep, dev); rho = None
+        run, ep = r.rsplit(':', 1); ep, _, cm = ep.partition('@'); net, mode = load_net(run, ep, dev); rho = part = None
         if mode in W_MODES:
             net = prior_net(net, field, a.dom, cm)
+        elif cm:                                                                         # a regressor's own cube-mean part, trained on device 1
+            part = CubeMeanRegressor.load(field, torch.load(regressor_file(a.dom, 'device1', cm), map_location='cpu', weights_only=False))
         if mode in W_MODES and a.rho == 'measured':
             rho = measure_rho(net, trainers[mode], rho_files, a.data_root)
         run += '@' + cm if cm else ''
-        nets.append((run, ep, net, mode, rho))
+        nets.append((run, ep, net, mode, rho, part))
     for st in a.settings:
         device, snr = st.split(':')
         ds = HFDSensorSim(a.data_root, 'test', load_config(cfg), device=device, setting=dict(mode='sequential', snr_db=float(snr)), prior_path=prior)
@@ -138,7 +141,7 @@ def main(argv=None):
         for i in range(0, len(items), a.batch):
             B = ds.collate_fn(items[i:i + a.batch]); x = B['x'].double().to(dev)
             m = WD.FieldMeasurement(np.asarray(H), np.asarray(b), B['y'].double().to(dev), float(B['sigma'][0])); W = WD.wiener(field, m); ref.append(energies(field, U, W - x, W - x))
-            for j, (run, ep, net, mode, rho) in enumerate(nets):
+            for j, (run, ep, net, mode, rho, part) in enumerate(nets):
                 t1 = time.time()
                 with torch.no_grad():
                     if mode in W_MODES:
@@ -148,7 +151,7 @@ def main(argv=None):
                         e = {k: (a.K * e1[k] - e2[k]) / (a.K - 1) for k in e1} if a.K > 1 else e1
                     else:
                         x0, s = B['x0_hat'].float().to(dev), B['s_post'].float().to(dev)
-                        q = compose(x0, s, regress_forward(net, {'sensor': None, 'x0_hat': x0, 's_post': s})).double() - x; e = energies(field, U, q, q)
+                        q = compose(x0, s, regress_forward(net, {'sensor': None, 'x0_hat': x0, 's_post': s})).double(); q = (part.replace(q, m) if part else q) - x; e = energies(field, U, q, q)
                 res[j].append(e); took[j] = took.get(j, 0) + time.time() - t1
         cat = lambda L: {k: np.concatenate([p[k] for p in L]) for k in L[0]}
         w = cat(ref); n = 64 * 4096
