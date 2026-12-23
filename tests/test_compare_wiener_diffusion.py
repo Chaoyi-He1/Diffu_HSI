@@ -524,5 +524,5 @@ def test_the_report_is_written_once_and_holds_every_setting(complete, tmp_path, 
                 row = res['table'][f'{c} {d} {s}']['B_W']; assert row['network_calls'] == 1568 and row['seconds_per_cube'] == 1.0
                 assert row['runs'] == len(E.SEEDS[d]) and set(res['run_sd'][f'{c} {d} {s}']) == {'B_W', *C.REGRESSORS[d]}
     assert res['n_records'] == len(complete) and res['readings'] == list(C.readings(('F', 'V'))) and 'M7:' in capsys.readouterr().out
-    assert res['record_code_sha256'] == {'a.py': 'x'} and set(res['networks_sha256']) == set(res['datasets']) == {'F', 'V'} and len(res['limits']) == 4
+    assert res['record_code_sha256'] == {'a.py': 'x'} and set(res['networks_sha256']) == set(res['datasets']) == {'F', 'V'} and len(res['limits']) == 5
     assert res['runs']['F D_W_s43']['checkpoint_cm']['epoch'] == 51 and 'checkpoint_cm' not in res['runs']['F B_W_s43']

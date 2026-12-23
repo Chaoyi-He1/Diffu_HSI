@@ -81,8 +81,10 @@ PRIMARY = dict(F=MAIN + N.CLOSED, V=MAIN)
 SECONDARY = dict(F=N.PIXELS + SNAPSHOT, V=())                                             # W and B_W only
 SCALED = MAIN                                    # the settings of M5 and M6: B_W's error energy costs K_RHO draws of every rho cube
 KINDS = dict(F=('D_W', 'D_WA', 'D_WR'), V=('D_W', 'D_WA'))
-OPTIONS = dict(D_W=(False, False), D_WA=(True, False), D_WR=(True, True))                 # (augment_cubes, random_sensor) in the checkpoint's meta
-RUNS = dict(D_W='regress_fam_l1_{}_spatial_s{}_b64', D_WA='regress_fam_l1_{}_spatial_aug_s{}_b64', D_WR='regress_fam_l1_{}_spatial_rand_s{}_b64')
+# (augment_cubes, random_sensor, sequential_only) in the checkpoint's meta; the third: ruling 15
+OPTIONS = dict(D_W=(False, False, False), D_WA=(True, False, True), D_WR=(True, True, False))
+RUNS = dict(D_W='regress_fam_l1_{}_spatial_s{}_b64', D_WA='regress_fam_l1_{}_spatial_augseq_s{}_b64', D_WR='regress_fam_l1_{}_spatial_rand_s{}_b64')
+FLAGS = ('augment_cubes', 'random_sensor', 'sequential_only')
 NOT_AVERAGED = (('D_W', 'V'),)                   # trained without turns: the average helps it on flowers and hurts it here (development cubes, ruling 11)
 CHUNK, BATCH = 16, 64                            # cubes per pass (K draws of each are held on the GPU), draws per network call
 FACTOR_SNRS, WORKERS = np.linspace(60.0, 20.0, 8), 8                                      # where the regressors' factors are fitted (dB); data loaders
@@ -442,12 +444,12 @@ def checkpoint(world, run, epoch, want):
     """(checkpoint, provenance); its meta must agree with `want`."""
     path = os.path.join(run_dir(run), f'checkpoint_epoch_{epoch}.pth')
     ck = torch.load(path, map_location='cpu', weights_only=False, mmap=True); meta = ck['meta']      # mmap: two thirds of a file is the optimizer
-    have = dict(meta, seed=meta['args']['seed'], symmetry=meta.get('symmetry', 'square'), **{k: bool(meta.get(k)) for k in ('augment_cubes', 'random_sensor')})
+    have = dict(meta, seed=meta['args']['seed'], symmetry=meta.get('symmetry', 'square'), **{k: bool(meta.get(k)) for k in FLAGS})
     bad = [f'{k}: {have.get(k)!r}, required {v!r}' for k, v in dict(want, prior_sha256=world.prior_sha).items() if have.get(k) != v]
     if bad:
         raise ValueError(f'{run} does not fit this evaluation: ' + '; '.join(bad))
     return ck, dict(run=run, path=os.path.relpath(path, RESULTS_ROOT), epoch=int(epoch), sha256=file_sha256(path), mode=meta['mode'],
-                    git_head=meta.get('git_head'), options=dict({k: meta.get(k) for k in ('augment_cubes', 'random_sensor')}, symmetry=have['symmetry']))
+                    git_head=meta.get('git_head'), options=dict({k: meta.get(k) for k in FLAGS}, symmetry=have['symmetry']))
 
 
 def small_networks(world, kind, seed):
@@ -478,8 +480,9 @@ def group_files(world, group, epoch=None):
         if ck[1]['mode'] not in W_MODES:
             raise ValueError(f"{run}: mode {ck[1]['mode']!r}")
         return dict(checkpoint=ck, cube_mean=part)
-    aug, rand = OPTIONS[kind]; e, e_cm = at(), at(part[1]['sha256'])
-    want = dict(mode='regress_fam', seed=seed, augment_cubes=aug, symmetry=sym if aug else 'square', random_sensor=rand, sensor_device='device1',
+    aug, rand, seq = OPTIONS[kind]; e, e_cm = at(), at(part[1]['sha256'])
+    want = dict(mode='regress_fam', seed=seed, augment_cubes=aug, symmetry=sym if aug else 'square', random_sensor=rand, sequential_only=seq,
+                sensor_device='device1',
                 sensor_config_sha=training_sha(world.cfg))
     ck = checkpoint(world, run, e, want)
     return dict(checkpoint=ck, checkpoint_cm=ck if e_cm == e else checkpoint(world, run, e_cm, want), cube_mean=part)

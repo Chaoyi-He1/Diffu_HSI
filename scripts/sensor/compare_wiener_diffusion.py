@@ -48,6 +48,8 @@ NEAR = ('P031', 'P083', 'P070', 'P054', 'P035')  # ruling 4: recorded within 10 
 MARGIN, FEW_STATES, VERDICTS = 1.05, ('states_5_40', 'states_5_20'), ('better', 'worse', 'undecided')
 CRPS = ('M5', 'M6')                              # the statements about the CRPS; the others are about the RMSE
 OWN = 'own_field'                                # the opponent "a Gaussian error field around B_W's own estimate"
+READ = ('D_WA was trained only on readings that hold every state at every pixel (sequential), as they are scored here; half of the training readings of D_W and '
+        'D_WR hold one state per pixel (snapshot). On the development cubes that held D_WA back on HSI-Drive and helped D_WR (ruling 15).')
 LIMITS = dict(F=('Flowers: unseen classes, one cube each.', 'D_WR was trained on the kinds of change that M3 tests (shifts, gains, fewer states, '
                  'blends, never device 2): it is one network for many sensors.'),
               V=('HSI-Drive: new patches of 12 recording runs that were compared before; 12 clusters.',))
@@ -483,7 +485,7 @@ def main(argv=None):
         raise ValueError('the records were made with another list of frozen networks than the one on disk')
     res = report(S, recs)
     runs = {f"{r['dom']} {r['group']}": {k: p[k] for k in ('checkpoint', 'checkpoint_cm', 'cube_mean', 'mixture') if k in p} for r, p in zip(recs, prov)}
-    res.update(readings=readings(doms), limits=[t for d in doms for t in LIMITS[d]] + ['White Gaussian noise of known level and a known response matrix.'],
+    res.update(readings=readings(doms), limits=[t for d in doms for t in LIMITS[d]] + [READ, 'White Gaussian noise of known level and a known response matrix.'],
                runs=runs, K=E.K, steps=E.STEPS, n_records=len(recs), record_git_head=head, record_code_sha256=code, networks_sha256=networks, spec=SPEC,
                git_head=git_head(), created=time.strftime('%Y-%m-%dT%H:%M:%S'))
     with open(a.out + '.tmp', 'w') as f:

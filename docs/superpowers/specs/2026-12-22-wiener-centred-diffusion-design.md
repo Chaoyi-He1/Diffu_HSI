@@ -232,3 +232,19 @@ regressor in snapshot mode. B_W's training involves no reading mode, so the regr
   comparisons, sequential-only training replaces the mixed one for D_WA (both datasets) and D_WR, five seeds each, because the opponent has to be the strong one. Otherwise the mixed recipe stays. Either way the three numbers are reported. D_W stays as it is (it is the regressor of the earlier spec).
 - *A limit for the report:* the five runs of a regressor differ in their initial weights and in the order of the cubes; noise, turns and drawn sensors come from the config's seed and are the same. B_W's noise differs from run to run. The regressors' seed variance may therefore be slightly too small.
 - The queue was restarted to take in the probes and to run B_W and D_W before the rest of D_WA and D_WR; the trainings that were running went on untouched.
+
+**Ruling 15 (the result of ruling 14's probes, 2026-12-23 07:00 UTC; no network frozen, no test cube scored).** Seed 42, 64 development cubes per dataset, RMSE of the sequential-only run over the mixed run, both with the additions of ruling 10, 95 % intervals clustered by source image:
+
+| | device 1 | changed sensors | the comparison of the rule |
+|---|---|---|---|
+| D_WA, HSI-Drive | 0.968 [0.957, 0.980] | 0.965 (device 2) | **3.2 % better** |
+| D_WA, flowers | 0.996 [0.990, 1.002] | 1.001 [0.995, 1.008] | 0.4 % better |
+| D_WR, flowers | 1.009 [1.003, 1.014] | 1.017 [1.011, 1.022] | **1.3 % worse** [1.007, 1.018] |
+
+(Bare networks: 0.948, 1.001 and 1.018.) One comparison is above 1 %, so the rule applies: the mixed recipe did hold D_WA back on HSI-Drive, and scored as it was, section 4 would have been too kind to B_W there.
+
+- *D_WA is trained on sequential readings only, on both datasets, five seeds* (`regress_fam_l1_{flower|drive}_spatial_augseq_s{42..46}_b64`; the probes are the runs with seed 42, eight are new). The mixed D_WA runs are not scored on test cubes; those of seeds 44 to 46 were stopped at epoch 5 to 20.
+- *D_WR keeps the mixed recipe. This departs from the letter of ruling 14*, which would have replaced it too. Its reason was that the opponent has to be the strong one, and here the replacement is the weaker one, on device 1 and on the changed sensors. The departure can only make M3b and M4 harder for B_W.
+- D_W stays as it is, as ruling 14 says.
+- *What the development cubes now say about B_W* (seed 42, 8 draws; the 32 of the design make it slightly better): over the sequential-only D_WA with its additions 0.988 [0.973, 1.004] on device 1 and 0.951 [0.938, 0.963] on the changed sensors on flowers, but **1.028 [1.016, 1.041] on device 1 and 1.028 on device 2 on HSI-Drive**. The first headline of ruling 6
+  (a win over every regressor on the training sensor on both datasets) is therefore not expected; M4 and M3b are. Nothing of B_W is changed because of this.
