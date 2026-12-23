@@ -257,7 +257,7 @@ regressor in snapshot mode. B_W's training involves no reading mode, so the regr
 
   The mixed D_WA would have been beaten by 3.7 % on HSI-Drive, device 1. Expected now: M3b and M4 hold; the first headline of ruling 6, which needs a win over every regressor on the training sensor on both datasets, probably fails on HSI-Drive as undecided. Nothing of B_W is changed because of this.
 
-**Ruling 16 (the check before the freeze, 2026-12-23 16:00 UTC; all 35 runs finished, no network frozen, no test cube scored).** Three independent audits (trainings, epochs, scoring and report code) found nothing that has to change in a network, an epoch, the scoring or the statistics.
+**Ruling 16 (the check before the freeze, 2026-12-23 15:54 UTC; all 35 runs finished, no network frozen, no test cube scored).** Three independent audits (trainings, epochs, scoring and report code) found nothing that has to change in a network, an epoch, the scoring or the statistics.
 
 - *Checked with separate code:* the arguments in all 3,500 checkpoints; the first training step of all 35 runs replayed; no file used for training, epochs, rho, alpha or factors is in a test list; 609 losses of all 35 runs recomputed (within 1e-5), the same epoch in all 60 choices; the report's statistics on 12 made-up sets of records
   (4,220 numbers each, within 1e-13).
