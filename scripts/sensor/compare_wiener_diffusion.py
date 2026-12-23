@@ -59,7 +59,8 @@ LIMITS = dict(F=('Flowers: unseen classes, one cube each. The choice was made fo
                  'and D_W was known to do that less well (ruling 4). Five of the classes were recorded within 10 minutes of a listed class: without_the_five_classes.',
                  'D_WR was trained on the kinds of change that M3 tests (shifts, gains, fewer states, '
                  'blends, never device 2): it is one network for many sensors.'),
-              V=('HSI-Drive: new patches of 12 recording runs that were compared before; 12 clusters.',))
+              V=('HSI-Drive: new patches of 12 recording runs that were compared before; 12 clusters. The numbers of the test runs follow directly on those of training or monitoring '
+                 'runs with other scene codes, so it is not proven that they show other places.',))
 
 
 def readings(doms):

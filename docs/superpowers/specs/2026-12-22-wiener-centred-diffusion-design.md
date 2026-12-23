@@ -256,3 +256,13 @@ regressor in snapshot mode. B_W's training involves no reading mode, so the regr
 | HSI-Drive, device 2 | 0.946 | 0.986 [0.977, 0.995] | |
 
   The mixed D_WA would have been beaten by 3.7 % on HSI-Drive, device 1. Expected now: M3b and M4 hold; the first headline of ruling 6, which needs a win over every regressor on the training sensor on both datasets, probably fails on HSI-Drive as undecided. Nothing of B_W is changed because of this.
+
+**Ruling 16 (the check before the freeze, 2026-12-23 16:00 UTC; all 35 runs finished, no network frozen, no test cube scored).** Three independent audits (trainings, epochs, scoring and report code) found nothing that has to change in a network, an epoch, the scoring or the statistics.
+
+- *Checked with separate code:* the arguments in all 3,500 checkpoints; the first training step of all 35 runs replayed; no file used for training, epochs, rho, alpha or factors is in a test list; 609 losses of all 35 runs recomputed (within 1e-5), the same epoch in all 60 choices; the report's statistics on 12 made-up sets of records
+  (4,220 numbers each, within 1e-13).
+- *The numbers of ruling 15 are probably too kind to B_W.* They use seed 42 of every method. By the loss on the clean monitoring cubes seed 42 is the best of the five B_W runs on both datasets, the worst of the five D_WA runs on HSI-Drive (1.0 % above the mean of the others) and the second worst on flowers. Expected now for HSI-Drive, device 1: B_W over
+  D_WA between 0.99 and 1.02. M4 is still expected to hold, a win there is not.
+- *The report's text* now holds what the spec orders and it left out: the limit and the three numbers of ruling 14, the departure of ruling 15, the opponents against which a comparison is undecided, the statements that come out differently on the old cubes, M1, M3a and M3b without the five near classes, what the costs contain. No formula changed (b9d344c).
+- *A limit found:* the 12 HSI-Drive test runs carry other scene codes than the training and monitoring runs, but their recording numbers follow directly on those runs' numbers. Training and monitoring images show no likeness between neighbouring runs (layout correlation 0.31, random pairs 0.22, inside a run 0.40), the test images were not opened for this.
+- *Now:* both datasets are frozen and scored from the export of e81b33b (`frozen_p5k`); the report is made in the checkout.
