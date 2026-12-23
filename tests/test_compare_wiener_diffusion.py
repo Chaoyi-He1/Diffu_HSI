@@ -241,7 +241,13 @@ def test_the_size_is_that_of_the_smallest_gain():
     # M4 may hold without a win: then the size may not sound like one
     S = shift(S, lambda d, s, m, q, j: -0.055 + 0.01 * j if m == 'D_W' and s.startswith('device1') else 0.0); st = C.statements(S, 'fresh')
     assert st['M4 F']['holds'] and not st['fixed']['holds'] and st['M4 F']['comparisons']['D_W']['ratio'] < 1
-    assert re.search(r'at least 0\.\d\d % lower \(smallest gain against D_W\), but not every interval lies below 1\.', C.written(st)['rows']['M4 F'])
+    row, e = C.written(st)['rows']['M4 F'], st['M4 F']['comparisons']['D_W']; assert e['verdict'] == 'undecided' and '% lower' not in row and 'smallest gain' not in row
+    assert f"; the largest estimated ratio is {e['ratio']:.3f}, against D_W, where it is undecided which of the two is more accurate." in row
+    assert f'Undecided, because the interval holds 1, against: D_W ({C.show(e)}).' in row and 'Undecided' not in C.written(st)['rows']['M3b']
+    # the largest ratio may be a win while the runs of another opponent scatter too much for one
+    S = shift(C.collect(world(lambda d, s, m: 0.0 if m == 'B_W' else 0.12, run_sd=0.0)), lambda d, s, m, q, j: {'D_WA+cm': -0.07 + 0.06 * j, 'D_W': -0.08}.get(m, 0.0))
+    st = C.statements(S, 'fresh'); q = st['M4 F']['comparisons']; assert q['D_W']['verdict'] == 'better' and q['D_WA+cm']['verdict'] == 'undecided'
+    assert C.size('M4 F', q, 'D_W').endswith('(smallest gain against D_W), but not every interval lies below 1')
 
 
 def test_a_lower_crps_is_not_called_a_better_description():
@@ -271,7 +277,7 @@ def test_the_sensors_on_which_B_W_loses_are_named():
     assert st['M3b']['holds'] and t['headline'].startswith('On flowers, one diffusion prior is on average over 15 changed sensors the better choice')
     for x in (t['headline'], t['rows']['M3a'], t['rows']['M3b']):
         assert 'more accurate than every one of these opponents on 5, less accurate than at least one on 10 (blend with 25 % of device 2, ' in x and 'shift by 4 bands' in x and '15 states at 20 dB' in x
-        assert '5 states at 20 dB' not in x.split('at least one on 10 (')[1].split(')')[0].replace('15 states at 20 dB', '')
+        assert 'single 95 % intervals, not corrected for their number' in x and '5 states at 20 dB' not in x.split('at least one on 10 (')[1].split(')')[0].replace('15 states at 20 dB', '')
     assert set(C.SENSOR) == set(C.MEANS[C.CHANGED]) and 'taken singly' not in t['rows']['M4 F']
 
 
@@ -417,7 +423,8 @@ def test_the_five_classes_are_left_out_of_M1_and_M3():
             r['per_cube']['B_W']['rmse_pct'] = r['per_cube']['B_W']['rmse_pct'].tolist()
     res = C.report(C.collect(recs), [r for _, r in recs]); w = res['without_the_five_classes']
     assert w['n'] == 71 and set(w['statements']) == {'M1', 'M3a', 'M3b'} and all(s['holds'] for s in w['statements'].values())
-    assert not res['statements']['M1']['holds']
+    assert not res['statements']['M1']['holds'] and len(res['text']['beside']) == 2 and 'M1 holds, hardest opponent W' in res['text']['beside'][1]
+    assert 'There the outcome of ' in res['text']['beside'][0] and '; M3a holds, ' in res['text']['beside'][0] and 'M2' not in res['text']['beside'][0]
     assert w['statements']['M1']['comparisons']['W']['n'] == 71 and res['statements_old_cubes']['M1']['holds']
 
 
@@ -503,7 +510,7 @@ def test_the_report_is_written_once_and_holds_every_setting(complete, tmp_path, 
         (ev / f'{name}.json').write_text(json.dumps(r))
     (ev / 'w_F_on_F_device1_60.json').write_text('not a record of section 4')
     monkeypatch.setattr(E, 'test_files', lambda c, d, root: [f'{root}/{f}' for f in FILES[c, d]])
-    monkeypatch.setattr(C, 'frozen_networks', lambda d: ({}, 'another'))
+    monkeypatch.setattr(C, 'frozen_networks', lambda d: ({}, 'another')); monkeypatch.setattr(E, 'check_tree', lambda: checked.append('tree'))
     out, pilot, checked = str(tmp_path / 'report.json'), tmp_path / 'pilot.json', []
     args = ['--eval_dir', str(ev), '--out', out, '--data_root', '/data/root', '--pilot', str(pilot)]
     for gate, message in (([], 'opened on no dataset'), (['V'], 'not part of section 4'), (['F', 'V'], 'the commit abc, which'), (['F', 'V'], 'than the one on disk')):
@@ -513,7 +520,7 @@ def test_the_report_is_written_once_and_holds_every_setting(complete, tmp_path, 
         with pytest.raises(ValueError, match=message):
             C.main(args)
     monkeypatch.setattr(C, 'frozen_networks', lambda d: ({}, json.dumps(['frozen', d]))); C.main(args); res = json.load(open(out))
-    assert checked == [('abc', {'a.py': 'x'})] * 2
+    assert [c for c in checked if c != 'tree'] == [('abc', {'a.py': 'x'})] * 2 and checked.count('tree') == 5
     with pytest.raises(FileExistsError):
         C.main(args)
     for c in E.TEST_CUBES:
@@ -523,6 +530,6 @@ def test_the_report_is_written_once_and_holds_every_setting(complete, tmp_path, 
                 assert set(q) == set(C.CLASSICAL + C.REGRESSORS[d]) and sum(map(len, res['wins_and_losses'][f'{c} {d} {s}'].values())) == len(q)
                 row = res['table'][f'{c} {d} {s}']['B_W']; assert row['network_calls'] == 1568 and row['seconds_per_cube'] == 1.0
                 assert row['runs'] == len(E.SEEDS[d]) and set(res['run_sd'][f'{c} {d} {s}']) == {'B_W', *C.REGRESSORS[d]}
-    assert res['n_records'] == len(complete) and res['readings'] == list(C.readings(('F', 'V'))) and 'M7:' in capsys.readouterr().out
-    assert res['record_code_sha256'] == {'a.py': 'x'} and set(res['networks_sha256']) == set(res['datasets']) == {'F', 'V'} and len(res['limits']) == 5
+    assert res['n_records'] == len(complete) and res['readings'] == list(C.readings(('F', 'V'))) and re.search('M7: .*\nThe old cubes, .* the same.\nWithout the five classes ', capsys.readouterr().out)
+    assert res['record_code_sha256'] == {'a.py': 'x'} and set(res['networks_sha256']) == set(res['datasets']) == {'F', 'V'} and len(res['limits']) == 6 and res['gpus'] == []
     assert res['runs']['F D_W_s43']['checkpoint_cm']['epoch'] == 51 and 'checkpoint_cm' not in res['runs']['F B_W_s43']

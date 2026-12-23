@@ -49,8 +49,15 @@ MARGIN, FEW_STATES, VERDICTS = 1.05, ('states_5_40', 'states_5_20'), ('better', 
 CRPS = ('M5', 'M6')                              # the statements about the CRPS; the others are about the RMSE
 OWN = 'own_field'                                # the opponent "a Gaussian error field around B_W's own estimate"
 READ = ('D_WA was trained only on readings that hold every state at every pixel (sequential), as they are scored here; half of the training readings of D_W and '
-        'D_WR hold one state per pixel (snapshot). On the development cubes that held D_WA back on HSI-Drive and helped D_WR (ruling 15).')
-LIMITS = dict(F=('Flowers: unseen classes, one cube each.', 'D_WR was trained on the kinds of change that M3 tests (shifts, gains, fewer states, '
+        'D_WR hold one state per pixel (snapshot). On the development cubes, one run each, sequential readings alone made D_WA 3.2 % more accurate on HSI-Drive '
+        '(RMSE ratio 0.968 [0.957, 0.980]) and 0.4 % on flowers (0.996 [0.990, 1.002]), and D_WR 1.3 % less accurate (1.013 [1.007, 1.018]). So D_WR kept its '
+        'recipe, against the letter of ruling 14 and to the disadvantage of B_W (ruling 15). D_W, the regressor of the earlier spec, was not tried without snapshots.')
+SAME_NOISE = ('The runs of a regressor differ in their initial weights and in the order of the cubes; noise, turns and drawn sensors are the same in all of them. The noise '
+              'of B_W differs from run to run. The seed variance of the regressors may therefore be slightly too small, and the intervals against them slightly too '
+              'narrow (ruling 14).')
+LIMITS = dict(F=('Flowers: unseen classes, one cube each. The choice was made for cleanliness, but it was expected to help methods that carry over to unseen classes, '
+                 'and D_W was known to do that less well (ruling 4). Five of the classes were recorded within 10 minutes of a listed class: without_the_five_classes.',
+                 'D_WR was trained on the kinds of change that M3 tests (shifts, gains, fewer states, '
                  'blends, never device 2): it is one network for many sensors.'),
               V=('HSI-Drive: new patches of 12 recording runs that were compared before; 12 clusters.',))
 
@@ -83,6 +90,10 @@ def readings(doms):
         'field around the estimate of B_W is reported next to them (not_judged) and decides nothing.',
         'M7: 5 states at 40 dB and 5 states at 20 dB must each hold against every opponent.',
         'M6 and M7 hold only if all their comparisons do, so the p value of a statement is its largest one; Holm over these two, also if M6 is left out.',
+        'A single changed sensor is judged by its own 95 % interval, not corrected for the number of sensors and opponents.',
+        'Costs: network_calls are those of one estimate (B_W: 32 draws of 49 steps, because two of the 50 step sizes fall on the same trained level; a regressor with the '
+        'additions: one per turn). seconds_per_cube are measured in batches on one GPU that nothing else used; those of B_W include W and the draws without a network, those of a regressor leave out '
+        'W, which its data loader computes, and those of W_mix leave out its draws.',
         'The hardest opponent of a statement is the one whose interval reaches highest: it decides whether the statement holds. The size of a sentence that '
         'holds is taken from the opponent with the largest ratio, which may be another one; its "at least" is about the estimated ratios and is no bound.')
 
@@ -321,6 +332,7 @@ def text(holds, say=None, depends=()):
         runs = ([f"this would {'not ' if holds[k] else ''}hold{get(k, 'holm')}"] if k in depends else []) + list(get(k, 'runs'))
         return (f"{where}: {'' if holds[k] else 'not established that '}{what}{get(k, 'size') if holds[k] else ''}"
                 + (f"; this includes the difference in accuracy{get(k, 'accuracy')}." if two else '.') + (f" {worse} {get(k, 'worse')}." if get(k, 'worse') else '')
+                + (f" Undecided, because the interval holds 1, against: {get(k, 'undecided')}." if get(k, 'undecided') else '')
                 + (f" {get(k, 'numbers')}." if get(k, 'numbers') else '') + get(k, 'apart')
                 + (f" With the seed variance of the dataset's own runs: {'; '.join(runs)}." if runs else ''))
     main, other = head(holds), head({k: v != (k in depends) for k, v in holds.items()}); headline = None
@@ -381,6 +393,8 @@ def size(k, q, o):
     x = f"{abs(r):.{1 if abs(r) >= 1 else 2}f} % {'lower' if r < 0 else 'higher'}"
     if len(q) == 1:
         return f'; on average {what} is {x}'
+    if q[o]['verdict'] == 'undecided':           # M4 may hold without a win: then the size may not sound like one
+        return f"; the largest estimated ratio is {q[o]['ratio']:.3f}, against {said(o)}, where it is undecided which of the two is more accurate"
     return (f"; on average {what} is at {'least' if r < 0 else 'most'} {x} ({'smallest gain' if r < 0 else 'largest loss'} against {said(o)})"
             + (', but not every interval lies below 1' if r < 0 and any(e['verdict'] != 'better' for e in q.values()) else ''))
 
@@ -389,7 +403,17 @@ def apart(singly):
     """What the mean over the changed sensors hides: on how many of them B_W wins and loses, each sensor taken singly."""
     win, lose = ([s for s, x in singly.items() if t(x)] for t in (lambda x: not x['worse'] and not x['undecided'], lambda x: x['worse']))
     return (f' Each of the {len(singly)} sensors taken singly: B_W is more accurate than every one of these opponents on {len(win)}, less accurate than at least one on {len(lose)}'
-            + (f" ({', '.join(SENSOR[s] for s in lose)})" if lose else '') + '.')
+            + (f" ({', '.join(SENSOR[s] for s in lose)})" if lose else '') + ' (single 95 % intervals, not corrected for their number).')
+
+
+def beside(st, old, near=None):
+    """What the report says next to its rows: the statements that come out differently on the old cubes, and M1, M3a and M3b without the five classes."""
+    of = lambda x, k: max(x[k]['comparisons'].items(), key=lambda i: i[1]['ratio_hi']); rows = [k for k in ROWS if k in st]
+    say = lambda x, k: f"{k} {'holds' if x[k]['holds'] else 'does not hold'}, hardest opponent {said(of(x, k)[0])}: {show(of(x, k)[1])}"
+    other = [k for k in rows if st[k]['holds'] != old[k]['holds']]
+    out = ['The old cubes, compared since Phase 3, decide nothing. ' + (f"There the outcome of {len(other)} of {len(rows)} statements would be another one: {'; '.join(say(old, k) for k in other)}."
+                                                                        if other else f'There all {len(rows)} statements come out the same.')]
+    return out + ([f"Without the five classes recorded within 10 minutes of a listed class: {'; '.join(say(near, k) for k in near)}."] if near else [])
 
 
 def written(st):
@@ -406,6 +430,7 @@ def written(st):
                           + (f"; Holm p {s['p_holm']:.2g}" if 'p_holm' in s else '') + (f"; not judged: {listed(s['not_judged'])}" if 'not_judged' in s else ''),
                           hardest=f'{both(q[hard])} against {said(hard)}' + (f', largest ratio {both(q[top])} against {said(top)}' if top != hard else ''),
                           worse=', '.join(f'{said(o)} ({show(e)})' for o, e in q.items() if e['verdict'] == 'worse'),
+                          undecided=', '.join(f'{said(o)} ({show(e)})' for o, e in q.items() if e['verdict'] == 'undecided'),
                           apart=apart(s['singly']) if 'singly' in s else '',
                           holm=f" (Holm p {s['p_holm_own_seeds']:.2g})" if 'p_holm_own_seeds' in s else '',
                           runs=[f'against {said(o)}: {x}' for o, x in new.items() if x])
@@ -437,6 +462,7 @@ def report(S, records):
     if 'F' in S.doms:
         keep = np.array([not any(f'/{c}/' in f for c in NEAR) for f in S.files['fresh', 'F']]); without = statements(S, 'fresh', keep)
         res['without_the_five_classes'] = dict(classes=NEAR, n=int(keep.sum()), statements={k: without[k] for k in ('M1', 'M3a', 'M3b')})
+    res['text']['beside'] = beside(fresh, res['statements_old_cubes'], res.get('without_the_five_classes', {}).get('statements'))
     for c in E.TEST_CUBES:
         for d in S.doms:
             for s in E.PRIMARY[d] + E.SECONDARY[d] + ((MEAN, CHANGED) if d == 'F' else (MEAN,)):
@@ -469,6 +495,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if os.path.exists(a.out):
         raise FileExistsError(f'{a.out} exists; the report is taken once')
+    E.check_tree()
     with open(a.pilot) as f:
         gate = json.load(f)['gate']
     doms, named = tuple(d for d in N.DOMS if d in gate), []
@@ -485,14 +512,14 @@ def main(argv=None):
         raise ValueError('the records were made with another list of frozen networks than the one on disk')
     res = report(S, recs)
     runs = {f"{r['dom']} {r['group']}": {k: p[k] for k in ('checkpoint', 'checkpoint_cm', 'cube_mean', 'mixture') if k in p} for r, p in zip(recs, prov)}
-    res.update(readings=readings(doms), limits=[t for d in doms for t in LIMITS[d]] + [READ, 'White Gaussian noise of known level and a known response matrix.'],
+    res.update(readings=readings(doms), limits=[t for d in doms for t in LIMITS[d]] + [READ, SAME_NOISE, 'White Gaussian noise of known level and a known response matrix.'],
                runs=runs, K=E.K, steps=E.STEPS, n_records=len(recs), record_git_head=head, record_code_sha256=code, networks_sha256=networks, spec=SPEC,
-               git_head=git_head(), created=time.strftime('%Y-%m-%dT%H:%M:%S'))
+               gpus=sorted({p['gpu'] for p in prov if p.get('gpu')}), git_head=git_head(), created=time.strftime('%Y-%m-%dT%H:%M:%S'))
     with open(a.out + '.tmp', 'w') as f:
         json.dump(res, f, indent=1)
     os.replace(a.out + '.tmp', a.out)
     print(res['text']['headline'] or 'No headline: every row stands for itself.')
-    print('\n'.join(f'{k}: {t}' for k, t in res['text']['rows'].items()) + f'\nwrote {a.out}')
+    print('\n'.join(f'{k}: {t}' for k, t in res['text']['rows'].items()) + '\n' + '\n'.join(res['text']['beside']) + f'\nwrote {a.out}')
 
 
 if __name__ == '__main__':
