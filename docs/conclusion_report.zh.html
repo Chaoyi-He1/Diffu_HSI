@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>扩散与回归：结论报告</title>
-<meta name="claude:search" content="一页中文结论报告：在仿真的高光谱传感器上，从一个不用训练网络的经典方法（空间维纳滤波）出发再训练的回归网络误差最低，经典方法又比原来的扩散模型和回归网络都准；再比较两个网络各自在什么噪声、传感器和数据集条件下误差更低，以及结论有多可靠。页面先给结论、修好之后的误差表格和修之前三种方法的误差表格，再用一张两个网络之间按噪声和数据集划分的胜负表格、一张一个模型同时管两类场景时相对单独训练的误差变化表、一张同一配方多次训练的误差散点图和实验前预测对照说明。">
+<meta name="claude:search" content="一页中文结论报告：在仿真的高光谱传感器上还原光谱，比较扩散模型、回归网络和不训练网络的经典方法（维纳滤波）。花卉照片上扩散模型误差最低，行车场景上它和最好的回归网络打平。页面先给结论，再用一张带误差区间的横条图、一张按噪声强度分列的误差表格和“什么时候用哪个”的对照表说明，最后列出不能说过头的地方；更早的旧网络比较收在折叠区里。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
@@ -81,9 +81,18 @@ table.t{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0}
 .ok{font-weight:600}.no{color:var(--ink2)}
 dl{display:grid;grid-template-columns:minmax(7em,max-content) minmax(0,1fr);gap:8px 18px;max-width:80ch}
 dt{font-weight:600}dd{margin:0}
+.fr{display:grid;grid-template-columns:13em minmax(0,1fr) 11.5em;gap:4px 16px;align-items:center;padding:12px 0;border-bottom:1px solid var(--rule)}
+.fr:last-of-type{border-bottom:0}.fr .slab{font-size:15px}.fv{font-size:14px;line-height:1.55;font-variant-numeric:tabular-nums}.fv b{font-weight:600}
+.ft{position:relative;height:52px}.ft::before{content:"";position:absolute;top:0;bottom:0;left:var(--z);border-left:2px solid var(--ink)}
+.iv{position:absolute;height:16px;border-radius:4px;min-width:5px}.iv.a{top:6px;background:var(--reg)}.iv.b{top:30px;background:var(--tie)}
+.iv::after{content:"";position:absolute;top:-3px;bottom:-3px;left:var(--m);width:3px;margin-left:-1.5px;background:var(--ink)}
+.fax{position:relative;height:22px;font-size:13px;color:var(--ink2)}.fax span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+details.old{margin-top:64px;border-top:3px solid var(--ink)}details.old>summary{cursor:pointer;font-weight:600;font-size:clamp(20px,2.4vw,24px);padding:16px 0;min-height:44px}
+details.old>summary small{display:block;font-weight:400;font-size:15px;color:var(--ink2);line-height:1.6}details.old>summary:focus-visible{outline:3px solid var(--acc);outline-offset:3px}
 footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--rule);font-size:14px;color:var(--ink2)}
 footer p{max-width:none}
 a{color:inherit;text-decoration-color:var(--acc);text-underline-offset:3px}
+@media(max-width:700px){.fr{grid-template-columns:minmax(0,1fr)}.fr>span:empty{display:none}}
 @media(max-width:600px){main{padding:18px 14px 48px}.srow,.axis{grid-template-columns:7.5em minmax(0,1fr)}table.t{font-size:13.5px}
 .stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--ink2)}.stack td:empty{display:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -92,17 +101,87 @@ a{color:inherit;text-decoration-color:var(--acc);text-underline-offset:3px}
 </head>
 <body>
 <main>
-<p class="meta">高光谱重建项目 · 结论报告 · 2026 年 12 月 22 日第二次更新（加上了修好的两个网络，结论再次改变）</p>
-<h1>在仿真传感器上还原光谱，以经典方法为起点再训练的回归网络误差最低</h1>
-<p class="draft">更正：这一页之前的标题是“噪声越大，扩散模型越占优；噪声小时，回归网络持平或更准”。那只是两个网络互相比的结果，数字没有错，但漏了经典方法。补上之后，平均来看原来的两个网络都不如它。当天晚些时候，两个网络按同一个思路修好并重新测试，回归网络又反超了经典方法。</p>
-<p class="lead">我们用一个很差的仿真传感器（每个像素有 30 个读数，但彼此高度重叠，只相当于约 11 个独立的读数）去还原每个像素的 31 个波段光谱。之前一直在比较两类神经网络：<strong>扩散模型</strong>先学“光谱通常长什么样”，还原时再结合传感器的读数去推断，换传感器不用重训；<strong>回归网络</strong>（下文简称回归器）一步直接从读数算出光谱，只在一台传感器上训练过。这次补上了一个经典方法，下文叫 <strong>W</strong>（维纳滤波）：它只从训练图片里统计“光谱通常长什么样、相邻像素有多像”，然后用公式一步算出最合理的光谱，不训练网络，也没有要调的参数。</p>
-<p class="lead"><strong>原来的两个网络都不如 W。</strong>把四种噪声强度平均，在花卉照片上，扩散的误差是 W 的 1.52 倍，回归器是 1.83 倍；在行车场景上，分别是 1.42 倍和 1.24 倍。W 也不用重训就能换传感器，也能给出误差范围（它的 90 % 区间平均覆盖 90–92 % 的真值，扩散是 89–94 %；单张图上两者都可能偏离很多）。这两点原来是扩散的卖点。</p>
-<p class="lead"><strong>让网络从 W 的结果出发，回归器就比 W 准。</strong>把四种噪声强度平均，它的误差比 W 低 8 %（花卉）和 20 %（行车场景），噪声越大领先越多。扩散模型只改了最后一步，没有重新训练：花卉上比 W 低 4 %，行车场景上和 W 分不出，两边都不如修好的回归器。</p>
-<p class="lead">W 是我们之前漏掉的对照：之前拿来对照的经典方法是逐个像素单独算的，不会利用旁边的像素来压低噪声，而两个网络看得到旁边的像素，那样比对经典方法不公平。</p>
-<nav aria-label="页内目录"><a href="#fixed">修好之后谁更准</a><a href="#wboard">原来的三种方法</a><a href="#wexcept">W 不占优的情况</a><a href="#wnext">这意味着什么</a><a href="#board">两个网络之间</a><a href="#sure">有多确定</a><a href="#joint">一个模型管两类</a><a href="#new">训练 6 次</a><a href="#pred">预测对照</a><a href="#terms">术语</a><a href="#detail">统计细节</a></nav>
+<p class="meta">高光谱重建项目 · 结论报告 · 2026 年 12 月 23 日更新（重新训练的扩散模型，结论再次改变）</p>
+<h1>在仿真传感器上还原光谱：花卉照片上扩散模型误差最低，行车场景上它和回归网络打平</h1>
+<p class="draft">更正：12 月 22 日这一页的标题是“回归网络误差最低”。那时的扩散模型只改了最后一步，没有重新训练。现在它按同样的思路重新训练，每种方法各训练 5 次，在没用过的新图片上重新比较，结论改成现在这样。</p>
+<p class="lead">我们用一个很差的仿真传感器（每个像素有 30 个读数，但彼此高度重叠，只相当于约 11 个独立的读数）去还原每个像素的 31 个波段光谱，比较三类方法：</p>
+<ul class="lead">
+<li><strong>经典方法 W</strong>（维纳滤波）：统计“光谱通常长什么样、相邻像素有多像”，用公式一步算出结果，不训练网络。</li>
+<li><strong>回归网络</strong>：从 W 的结果出发，学习怎样把它修正得更准。</li>
+<li><strong>扩散模型</strong>：也以 W 为基础，但学的是“真实光谱长什么样”，还原时再结合传感器的读数推断，所以换传感器不用重新训练。</li>
+</ul>
+<nav aria-label="页内目录"><a href="#main">谁更准</a><a href="#err">误差表</a><a href="#use">什么时候用哪个</a><a href="#limits">不能说过头的地方</a><a href="#trust">有多可靠</a><a href="#terms">术语</a><a href="#old">之前的比较</a></nav>
+
+<section class="board" id="main" aria-labelledby="main-h">
+<h2 id="main-h">扩散模型的误差，比对手低多少</h2>
+<p class="note" style="margin:0">越靠左，扩散模型越准。横条是 95 % 区间，中间的短线是估计值；横条碰到 0 那条竖线，就说明分不出谁更准。这里的“回归网络”是每种情况下最难赢的那一个，并且用上了扩散模型用的附加改进。</p>
+<div class="key"><span><i class="sw" style="background:var(--reg)"></i>和最好的回归网络比</span><span><i class="sw" style="background:var(--tie)"></i>和经典方法 W 比</span></div>
+<div id="forest"></div>
+<p class="note">第一、三行是四种噪声强度的平均，第二行是 15 种设置的平均，第四行只有一种噪声（30 dB）。15 种设置来自 12 台不同的传感器：1 台是另一台实测的传感器，其余由原来那台改出来（波段平移、增益误差、两台混合、减少读数个数）。行车场景只测了 1 台新传感器。</p>
+</section>
+
+<section class="board" id="err" aria-labelledby="err-h">
+<h2 id="err-h">每种情况下的误差</h2>
+<p class="note" style="margin:0">大字是<strong>误差</strong>，占量程的百分比，越低越好。扩散模型那一行还写了它和最好的回归网络差多少。dB 是信噪比：60 dB 几乎没有噪声，20 dB 噪声很强。“新传感器”是另一台传感器，训练时没有用过。</p>
+<div class="key"><span><i class="sw" style="background:var(--dif)"></i>扩散更准</span><span><i class="sw" style="background:var(--reg)"></i>回归更准</span><span><i class="sw" style="background:var(--bg);box-shadow:inset 0 0 0 1px var(--rule)"></i>分不出</span></div>
+<div class="scroll" tabindex="0" role="region" aria-label="每种情况下的误差：表格，可左右滑动"><table class="grid" id="egrid" aria-labelledby="err-h"><thead><tr><th></th><th>60 dB<br>几乎无噪声</th><th>40 dB</th><th>30 dB</th><th>20 dB<br>噪声很强</th><th>新传感器<br>30 dB</th></tr></thead><tbody></tbody></table></div>
+<p class="note">最小的一行字是“扩散的误差 ÷ 最好的回归网络的误差”的 95 % 区间。行车场景 20 dB 这一格很勉强：只用行车场景自己的训练波动来算，它就变成分不出。测试图片换成了新的一批，所以误差不能直接和下面旧表里的数字比。</p>
+</section>
+
+<section id="use">
+<h2>什么时候用哪个</h2>
+<div class="scroll"><table class="t stack"><thead><tr><th>情况</th><th>建议</th><th>依据</th></tr></thead><tbody id="usage"></tbody></table></div>
+</section>
+
+<section id="limits">
+<h2>不能说过头的地方</h2>
+<ul>
+<li><strong>“扩散模型最适合这种传感器”仍然不成立。</strong>实验前就定好：要说这句话，扩散必须在两个数据集上都赢所有回归网络。行车场景上没有做到。</li>
+<li><strong>换传感器不是它赢的唯一原因。</strong>和只见过一台传感器的回归网络比，换传感器后领先从 4–5 % 扩大到约 8 %。但和训练时就见过多种传感器的回归网络比，传感器换不换，领先都是约 7 %。</li>
+<li><strong>行车场景、噪声较强时回归网络更准。</strong>30 dB 时扩散的误差高 3.5 %，20 dB 时高 2.2 %。如果只看 8×8 或 16×16 小块的平均光谱，扩散的误差高 10–12 %。事后分析看，差距主要来自整块画面的平均光谱，细节部分扩散反而更准。</li>
+<li><strong>每个像素只剩 5 个读数时，</strong>扩散和见过多种传感器的回归网络分不出。</li>
+<li><strong>扩散模型得到的设计投入更多。</strong>它改过三版，回归网络改得少。如果把 5 个回归网络的结果取平均，估计花卉上原传感器的领先会从 3 % 缩到约 1 %，行车场景上回归网络会领先约 3 %。这是在开发用图片上的估计，不是正式测试。</li>
+<li><strong>每个数据集各用各的模型。</strong>“一个模型同时管几类图片”，新的网络还没有测过；旧网络的结果在<a href="#joint">下面的折叠区</a>。</li>
+<li><strong>全部是仿真。</strong>噪声是大小已知的白噪声，传感器的响应也完全已知。换成真实传感器，结果可能不同。</li>
+</ul>
+</section>
+
+<section id="trust">
+<h2>这些结论有多可靠</h2>
+<ul>
+<li>比较规则、判断标准和所有网络，都在读取测试图片之前定好并锁定；每张图只正式评分一次。</li>
+<li>每种网络各训练 5 次，区间算进了重复训练的波动和图片抽样的波动。扩散模型每次训练的结果很接近（相差约 0.2 %），回归网络是 0.3–0.7 %。</li>
+<li>测试图片是新的：花卉是 76 个之前没用过的类别，每类 1 张；行车场景是 100 个新的小块，但只来自 12 段录制，把握较小。旧的 100 张测试图给出同样的判断。</li>
+<li>报告出来后，由另外四个 AI 助手各做了一项检查：用另写的程序重算全部统计；重新还原一部分图片；换别的统计方法；像审稿人那样专门挑毛病。没有真人审稿。数字没有错。花卉上的结论换任何一种算法基本都成立，行车场景上的“打平”最脆弱。上一节的多数提醒就来自这些检查。</li>
+<li>最后一次预测说中了：花卉换传感器时赢、行车场景上分不出（预计误差比在 0.99–1.02 之间，实际 1.01）。</li>
+</ul>
+</section>
+
+<section id="terms">
+<h2>术语</h2>
+<dl>
+<dt>误差（RMSE）</dt><dd>还原出的光谱和真实光谱之间的均方根误差，按 [0, 1] 量程写成百分比，越低越好。</dd>
+<dt>信噪比（dB）</dt><dd>读数里信号和噪声的比例。60 dB 几乎无噪声，20 dB 噪声很强。</dd>
+<dt>经典方法 W</dt><dd>维纳滤波，也叫空间线性最小均方估计。每个数据集各用 3,000 个训练小块（64×64 像素），算出平均光谱，以及每种粗细的花纹里各波段怎样一起变化；还原时结合传感器响应和噪声大小，用公式直接算出误差最小的线性估计和它的误差范围。</dd>
+<dt>扩散模型（新）</dt><dd>以 W 的统计量为基础重新训练的扩散模型，报告里叫 B_W。取 32 次采样的平均，每张 64×64 的图约 2.2 秒。</dd>
+<dt>回归网络（新）</dt><dd>从 W 的结果出发的回归网络。报告里有三种：D_W、加了翻转图片的 D_WA、训练时随机换传感器的 D_WR。页面上写的是每种情况下最好的一种，每张图 0.01–0.04 秒。</dd>
+<dt>扩散模型 B⁺（旧）</dt><dd>先学光谱的统计规律，还原时用已知的传感器响应引导采样。取 32 次采样的平均。</dd>
+<dt>回归器 D（旧）</dt><dd>一次前向直接输出光谱的网络。它从一个逐像素的线性估计出发，学的是对这个估计的修正。</dd>
+<dt>单独训练 / 联合训练</dt><dd>只用一个数据集训练的模型，和用两个数据集一起训练、同时管两类场景的模型。</dd>
+<dt>起点</dt><dd>回归器先用一个线性公式算出粗略的光谱，再学怎么修正它；这个粗略光谱就是起点。联合回归器有两个版本：<strong>合并起点</strong>（D_M）用两个数据集合在一起算的一个公式；<strong>改进起点</strong>（D_X）两个数据集各算一个，再按每张图的读数更像哪个数据集来加权组合。</dd>
+<dt>按种子配对</dt><dd>用同一个随机种子训练的联合模型和单独模型放在一起比，6 个种子就是 6 对。</dd>
+<dt>随机种子</dt><dd>训练时的随机数起点，决定初始权重和数据顺序。换种子重训，看结果里有多少是偶然。</dd>
+<dt>数据集</dt><dd>花卉照片和 HSI-Drive 行车场景。新的测试图是 76 张花卉和 100 个行车小块；旧的比较用 50 张花卉（来自 45 张原图）和 50 个行车小块（来自 12 段录制），训练时都没见过。</dd>
+<dt>95 % 区间</dt><dd>按数据的抽样（以及能量到的训练波动）给出的合理范围。区间跨过“没有差别”时，就说分不出。</dd>
+</dl>
+</section>
+
+<details class="old" id="old"><summary>之前的比较（12 月 18 日至 22 日，旧网络）<small>结论已被上面的取代，数字没有错。留着是因为“一个模型管两类场景”“重复训练的波动”等问题只在这里测过。</small></summary>
+<nav aria-label="旧比较的目录"><a href="#fixed">12 月 22 日修好的网络</a><a href="#wboard">原来的三种方法</a><a href="#wexcept">W 不占优的情况</a><a href="#wnext">当时的解释</a><a href="#board">两个网络之间</a><a href="#sure">有多确定</a><a href="#joint">一个模型管两类</a><a href="#new">训练 6 次</a><a href="#pred">预测对照</a><a href="#detail">统计细节</a></nav>
+<p>原来的两个网络都不如经典方法 W：把四种噪声强度平均，花卉上扩散的误差是 W 的 1.52 倍，回归网络是 1.83 倍；行车场景上是 1.42 倍和 1.24 倍。12 月 22 日先让回归网络从 W 的结果出发重新训练，它比 W 低 8 %（花卉）和 20 %（行车场景）；当时扩散只改了最后一步，花卉上比 W 低 4 %，行车场景上和 W 分不出。</p>
 
 <section class="board" id="fixed" aria-labelledby="fixed-h">
-<h2 id="fixed-h">修好之后的误差</h2>
+<h2 id="fixed-h">12 月 22 日修好的网络，误差多少</h2>
 <p class="note" style="margin:0">大字是<strong>误差</strong>，占量程的百分比，越低越好；下面写了它是 W 的几倍。dB 是信噪比：60 dB 几乎没有噪声，20 dB 噪声很强。“新传感器”是另一台传感器，两个网络都没在它上面训练过。</p>
 <div class="key"><span><i class="sw" style="background:var(--ink)"></i>经典方法 W</span><span><i class="sw" style="background:var(--panel);box-shadow:inset 0 0 0 2px var(--ink)"></i>比 W 好</span><span><i class="sw" style="background:var(--bg);box-shadow:inset 0 0 0 1px var(--rule)"></i>和 W 分不出</span><span><i class="sw" style="background:color-mix(in srgb,var(--ink) 13%,var(--panel));box-shadow:inset 3px 0 0 var(--ink2)"></i>比 W 差</span></div>
 <div class="scroll" tabindex="0" role="region" aria-label="修好之后的误差：表格，可左右滑动"><table class="grid" id="fgrid" aria-labelledby="fixed-h"><thead><tr><th></th><th>60 dB<br>几乎无噪声</th><th>40 dB</th><th>30 dB</th><th>20 dB<br>噪声很强</th><th>新传感器<br>30 dB</th></tr></thead><tbody></tbody></table></div>
@@ -122,7 +201,7 @@ a{color:inherit;text-decoration-color:var(--acc);text-underline-offset:3px}
 <div class="scroll"><table class="t stack"><thead><tr><th>条件</th><th>对扩散</th><th>对回归器</th></tr></thead><tbody id="wother"></tbody></table></div>
 <p class="note">“传感器变了”一行里，回归器只训练了一次，它的重训波动借自传感器不变时的 6 次训练。</p>
 <h3>W 不占优的情况</h3>
-<p>这里说的都是修之前的网络；修好的网络还没有在这些条件下测过。除行车场景那一条外，其余各条只在花卉上测过。</p>
+<p>这里说的都是修之前的网络；当时修好的网络没有在这些条件下测过。除行车场景那一条外，其余各条只在花卉上测过。</p>
 <ul>
 <li><strong>为一种降采样方式专门训练的回归器</strong>比 W 略好：三种设置下误差低 3–9 %，按事先定的规则都算它更准。但每种设置只训练了一次，规则算不进重训的波动；事后换成训练到最后一轮的版本，就变成从低 5 % 到高 7 %，所以我们不把它当作确立。而且每换一种设置都要重训。</li>
 <li><strong>每个像素只剩 5 个读数</strong>（原来 30 个），噪声较小（40 dB）时：两个网络的误差反而低 13–15 %，但区间跨过 1，算分不出。噪声强（20 dB）时扩散和 W 分不出（1.02 倍，区间 0.88–1.17），回归器更差（1.87 倍）。</li>
@@ -132,12 +211,9 @@ a{color:inherit;text-decoration-color:var(--acc);text-underline-offset:3px}
 </section>
 
 <section id="wnext">
-<h2>这意味着什么</h2>
+<h2>当时的解释</h2>
 <ul>
-<li>传感器固定时，目前最准的做法是先用 W 算一遍，再让回归网络修正。换一台传感器，它仍比 W 准，但只测过一台新传感器。</li>
-<li>“扩散模型最适合这种差传感器”这个说法，目前的数据不支持。</li>
 <li>两个网络原来为什么会输：它们都有一步是逐个像素单独算的，没有充分利用相邻像素互相平均来压低噪声。只改这一步，网络大小和训练办法都不变，误差就降到原来的 51–72 %，说明问题主要在这里。</li>
-<li>正在做的下一步：重新训练一个从一开始就以 W 为基础的扩散模型，看它能不能追上或超过修好的回归器，特别是传感器变化的时候。结果出来会更新这一页。</li>
 <li>W 的优势有前提：噪声是仿真的白噪声，大小已知，传感器的响应也已知。三种方法都用到了这些信息（回归器只在它的起点里用到，后面学到的修正只适合训练时那台传感器）。换成真实传感器，W 的优势可能会缩小。</li>
 <li>另外五种噪声设置（散粒噪声、读数饱和、粗量化）之前只测过网络，W 还没有测，这里不下结论。</li>
 </ul>
@@ -225,23 +301,6 @@ a{color:inherit;text-decoration-color:var(--acc);text-underline-offset:3px}
 <div class="scroll"><table class="t stack"><thead><tr><th>预测</th><th>结果</th><th>是否成立</th></tr></thead><tbody id="preds"></tbody></table></div>
 </section>
 
-<section id="terms">
-<h2>术语</h2>
-<dl>
-<dt>误差（RMSE）</dt><dd>还原出的光谱和真实光谱之间的均方根误差，按 [0, 1] 量程写成百分比，越低越好。</dd>
-<dt>信噪比（dB）</dt><dd>读数里信号和噪声的比例。60 dB 几乎无噪声，20 dB 噪声很强。</dd>
-<dt>经典方法 W</dt><dd>维纳滤波，也叫空间线性最小均方估计。每个数据集各用 3,000 个训练小块（64×64 像素），算出平均光谱，以及每种粗细的花纹里各波段怎样一起变化；还原时结合传感器响应和噪声大小，用公式直接算出误差最小的线性估计和它的误差范围。</dd>
-<dt>扩散模型 B⁺</dt><dd>先学光谱的统计规律，还原时用已知的传感器响应引导采样。取 32 次采样的平均。</dd>
-<dt>回归器 D</dt><dd>一次前向直接输出光谱的网络。它从一个逐像素的线性估计出发，学的是对这个估计的修正。</dd>
-<dt>单独训练 / 联合训练</dt><dd>只用一个数据集训练的模型，和用两个数据集一起训练、同时管两类场景的模型。</dd>
-<dt>起点</dt><dd>回归器先用一个线性公式算出粗略的光谱，再学怎么修正它；这个粗略光谱就是起点。联合回归器有两个版本：<strong>合并起点</strong>（D_M）用两个数据集合在一起算的一个公式；<strong>改进起点</strong>（D_X）两个数据集各算一个，再按每张图的读数更像哪个数据集来加权组合。</dd>
-<dt>按种子配对</dt><dd>用同一个随机种子训练的联合模型和单独模型放在一起比，6 个种子就是 6 对。</dd>
-<dt>随机种子</dt><dd>训练时的随机数起点，决定初始权重和数据顺序。换种子重训，看结果里有多少是偶然。</dd>
-<dt>数据集</dt><dd>花卉照片（50 张测试图，来自 45 张原图）和 HSI-Drive 行车场景（50 个测试块，来自 12 段录制，训练时没见过）。</dd>
-<dt>95 % 区间</dt><dd>按数据的抽样（以及能量到的训练波动）给出的合理范围。区间跨过“没有差别”时，就说分不出。</dd>
-</dl>
-</section>
-
 <section id="detail">
 <h2>统计细节：12 月 20 日实验前登记的问题</h2>
 <p class="note">对数误差比在测试图之间配对，按原图聚类；6 个种子按种子配对，种子部分和测试图部分的方差合在一起，自由度用 Welch–Satterthwaite。主组用花卉单独回归器在本机的种子 42 重训，敏感性组换成另一台机器上的原始种子 42。两组的判定全部一致；把自由度改成 k − 1 的保守检查也一致。</p>
@@ -250,8 +309,10 @@ a{color:inherit;text-decoration-color:var(--acc);text-underline-offset:3px}
 <p class="note">种子标准差（花卉，四个信噪比平均的对数误差）：花卉单独回归器 0.106（7 次全算 0.111），花卉单独但用合并起点 0.056，联合回归器 0.050，改进起点的联合回归器 0.024。行车场景上（只报告，不判定）：改进起点的联合回归器比合并起点的好 14 %（0.862 倍，区间 0.825–0.902），6 个种子每个都是它更好；花卉上两者一样（1.006 倍，区间 0.955–1.060）。</p>
 <p class="note">“一个模型管两类”表里行车场景的两行回归器（事后汇总）：实验前登记的两种子判定（两次取平均，只算测试图的抽样，和 5 % 容差比）是 D_M 在 60 dB“未定”，40、30、20 dB“确实差过 5 %”；D_X 在 60–20 dB 都“确实差过 5 %”；新传感器一列按规定只报告。只用种子 42 时，D_X 的 60、30 dB 是“未定”；按种子重复实验的预注册，两种判定不同时以单种子的为准，这两格标为对种子不稳。把两次之间的差异也算进 95 % 区间时，两次太少，区间很宽：D_M 的 30、20 dB 和 D_X 的五格都跨过 1，D_M 的 60、40 dB 和新传感器不跨过。四个信噪比平均，D_M 差 35 %、D_X 差 16 %，按种子重复实验的标准（差别在 2 个标准差以内不算设计的影响）事后看，分别是 9.4 和 4.6 个标准差；这个标准差只由少数几对训练估出，比较粗。</p>
 </section>
+</details>
 
 <footer>
+<p>12 月 23 日的比较：实验报告 <code>results/residual_warmstart/sensor/report__p5_wiener_diffusion.json</code>（脚本 <code>scripts/sensor/compare_wiener_diffusion.py</code>，提交 d5dfb10；1,078 份评分记录全部由提交 e81b33b 的代码生成），预注册 <code>docs/superpowers/specs/2026-12-22-wiener-centred-diffusion-design.md</code>，结果说明和检查出的更正 <code>docs/superpowers/plans/2026-12-22-wiener-centred-diffusion-RESULTS.md</code>。</p>
 <p>修好的两个网络的来源：实验报告 <code>results/residual_warmstart/sensor/report__w1_repaired_networks.json</code>（同一脚本，<code>--part b</code>，提交 8407ae3），用另写的代码重算过主要数字；结果笔记第 11 节。</p>
 <p>经典方法 W 的来源：实验报告 <code>results/residual_warmstart/sensor/report__w0_spatial_baseline.json</code>（脚本 <code>scripts/sensor/compare_spatial_baseline.py</code>，提交 8407ae3），预注册 <code>docs/superpowers/specs/2026-12-21-spatial-linear-baseline-design.md</code>（2f359de，裁定在 8407ae3），结果说明 <code>docs/superpowers/plans/2026-12-22-spatial-linear-baseline-RESULTS.md</code>。评分前审过代码；评分后另用一套独立写的统计代码从原始记录重算了全部 111 个比较，结果一致（没有重新运行 W 和两个网络）。</p>
 <p>两个网络之间的比较：12 月 20 日和 21 日各做过独立核对。来源：实验报告 <code>results/residual_warmstart/sensor/report__p3f_flower_seeds.json</code>（脚本 <code>scripts/sensor/compare_flower_seeds.py</code>，提交 e904fa7）和预注册 <code>docs/superpowers/specs/2026-12-19-flower-seeds-design.md</code>（b295074，裁定 2 在 b7d463a）。“谁的误差更低”和散点图由评测记录直接算出（事后汇总，<code>scripts/sensor/posthoc_who_better.py</code> → <code>diag__p3f_who_better.json</code>）。结果说明：<code>docs/superpowers/plans/2026-12-19-flower-seeds-RESULTS.md</code>。降采样、未见过场景、对照实验和行车场景的单独训练数字来自之前的结果说明（Phase 3c、3d、3e 和种子重复）。“一个模型管两类”一节：事后汇总脚本 <code>scripts/sensor/posthoc_joint_vs_specialist.py</code>（提交 3c9a512）写出的 <code>diag__p3f_joint_vs_specialist.json</code>；实验前登记的两种子判定见 <code>report__p3s_seed_repeat.json</code>（S3）；只用花卉训练的模型用在行车场景上误差是 4.0–5.5 倍，见 <code>report__p3d_two_domains.json</code>（cross）。完整的技术结果页：<a href="https://claude.ai/artifact/Q7bgcqwPUtfHivVrwQEDUe">Phase 3c / 3d / 3e 结果</a>（没有加入 6 个种子的实验，也没有 W）。</p>
@@ -259,6 +320,40 @@ a{color:inherit;text-decoration-color:var(--acc);text-underline-offset:3px}
 </main>
 <script>
 {
+const fo=[
+ ["花卉照片，原来的传感器", "", [-3.05, -4.17, -1.91], [-15.58, -17.09, -14.05]],
+ ["花卉照片，换过的传感器", "15 种设置平均", [-6.69, -7.74, -5.64], [-19.73, -21.58, -17.83]],
+ ["行车场景，原来的传感器", "", [1.02, -0.99, 3.07], [-26.58, -33.43, -19.02]],
+ ["行车场景，新传感器", "只有 1 台，30 dB", [-3.09, -6.6, 0.55], [-29.21, -36.83, -20.67]]
+];
+const F0=-44,F1=8,fx=x=>(x-F0)/(F1-F0)*100,word=([m,l,h])=>`${m<0?'低':'高'} ${Math.abs(m).toFixed(m<-9.95?0:1)} %${l<0&&h>0?'，分不出':''}`;
+const iv=([m,l,h],c)=>`<i class="iv ${c}" style="left:${fx(l).toFixed(2)}%;width:${(fx(h)-fx(l)).toFixed(2)}%;--m:${((m-l)/(h-l)*100).toFixed(1)}%"></i>`;
+document.getElementById('forest').innerHTML=fo.map(([n,s,a,b])=>`<div class="fr"><div class="slab">${n}<small>${s}</small></div><div class="ft" style="--z:${fx(0).toFixed(2)}%" role="img" aria-label="${n}：和最好的回归网络比误差${word(a)}，区间 ${a[1].toFixed(1)} 到 ${a[2].toFixed(1)} %；和经典方法比误差${word(b)}，区间 ${b[1].toFixed(1)} 到 ${b[2].toFixed(1)} %">${iv(a,'a')}${iv(b,'b')}</div><div class="fv"><b>比回归${word(a)}</b><br>比经典方法${word(b)}</div></div>`).join('')+
+ `<div class="fr"><span></span><div class="fax">${[-40,-30,-20,-10,0].map(x=>`<span style="left:${fx(x).toFixed(2)}%">${x===0?'0':'−'+-x+' %'}</span>`).join('')}</div><span></span></div>`;
+const erows=[
+ ["花卉照片"],
+ ["经典方法 W", "不训练网络", [0.72405, 1.1314, 1.5651, 2.248, 1.9187]],
+ ["最好的回归网络", "5 次训练", [0.68501, 1.0049, 1.3134, 1.8323, 1.6103]],
+ ["扩散模型", "5 次训练", [[0.68164, 0.99508, 0.98612, 1.0041], [0.97051, 0.96581, 0.95195, 0.97988], [1.2608, 0.95997, 0.94402, 0.9762], [1.7548, 0.95767, 0.94123, 0.9744], [1.4562, 0.90429, 0.88993, 0.91889]]],
+ ["行车场景（HSI-Drive）"],
+ ["经典方法 W", "不训练网络", [0.70302, 1.1448, 1.4776, 1.9895, 1.5788]],
+ ["最好的回归网络", "5 次训练", [0.56575, 0.8228, 1.0194, 1.3913, 1.1533]],
+ ["扩散模型", "5 次训练", [[0.54991, 0.97199, 0.94725, 0.99737], [0.83295, 1.0123, 0.98884, 1.0364], [1.0555, 1.03547, 1.0079, 1.0638], [1.4219, 1.022, 1.0007, 1.0438], [1.1177, 0.96907, 0.93396, 1.0055]]]
+];
+const ec=o=>{if(!Array.isArray(o))return `<td class="c"><b>${o.toFixed(2)} %</b></td>`;const [e,r,l,h]=o,k=h<1?'d':l>1?'r':'t';
+ return `<td class="c ${k}"><b>${e.toFixed(2)} %</b><i>${k==='t'?'分不出':`比回归${r<1?'低':'高'} ${(Math.abs(r-1)*100).toFixed(1)} %`}</i><small>${l.toFixed(3)}–${h.toFixed(3)}</small></td>`};
+document.querySelector('#egrid tbody').innerHTML=erows.map(([n,s,v])=>v?`<tr><th class="row" scope="row">${n}<small>${s}</small></th>${v.map(ec).join('')}</tr>`:`<tr><th class="ds" colspan="6">${n}</th></tr>`).join('');
+const usage=[
+ ['花卉这类图片，要最准','扩散模型','原来的传感器上误差低 3 %，换过的传感器上低 7 %。几乎没有噪声（60 dB）时和回归网络分不出'],
+ ['行车场景','回归网络','平均误差打平，噪声较强时回归网络更准，而且快得多'],
+ ['要快','回归网络','每张 64×64 的图 0.01–0.04 秒；扩散模型约 2.2 秒，因为它要抽样 32 次再平均'],
+ ['不想训练网络','经典方法 W','误差比扩散模型高约 18 %（花卉）和 36 %（行车场景），换传感器只要换响应数据'],
+ ['需要误差范围','扩散模型或 W','两者都能给出误差范围。扩散给的 90 % 区间平均覆盖 87–91 % 的真值，单张图上可能偏离很多']
+];
+document.getElementById('usage').innerHTML=usage.map(r=>`<tr>${r.map((c,i)=>`<td${i===1?' class="ok"':''}>${c}</td>`).join('')}</tr>`).join('');
+const od=document.getElementById('old'),reveal=()=>{const e=location.hash.length>1&&document.getElementById(location.hash.slice(1));if(e&&od.contains(e)){od.open=true;e.scrollIntoView()}};
+addEventListener('hashchange',reveal);reveal();
+document.addEventListener('click',ev=>{const l=ev.target.closest('a[href^="#"]');if(!l)return;const e=document.getElementById(l.hash.slice(1));if(e&&od.contains(e))od.open=true});
 const cols=5;
 const rows=[
  {ds:'花卉照片'},
