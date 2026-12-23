@@ -243,8 +243,16 @@ regressor in snapshot mode. B_W's training involves no reading mode, so the regr
 
 (Bare networks: 0.948, 1.001 and 1.018.) One comparison is above 1 %, so the rule applies: the mixed recipe did hold D_WA back on HSI-Drive, and scored as it was, section 4 would have been too kind to B_W there.
 
-- *D_WA is trained on sequential readings only, on both datasets, five seeds* (`regress_fam_l1_{flower|drive}_spatial_augseq_s{42..46}_b64`; the probes are the runs with seed 42, eight are new). The mixed D_WA runs are not scored on test cubes; those of seeds 44 to 46 were stopped at epoch 5 to 20.
+- *D_WA is trained on sequential readings only, on both datasets, five seeds* (`regress_fam_l1_{flower|drive}_spatial_augseq_s{42..46}_b64`; the probes are the runs with seed 42, eight are new). The mixed D_WA runs are not scored on test cubes; those of seeds 44 to 46 were stopped at epoch 9 (five) and 21 (one).
 - *D_WR keeps the mixed recipe. This departs from the letter of ruling 14*, which would have replaced it too. Its reason was that the opponent has to be the strong one, and here the replacement is the weaker one, on device 1 and on the changed sensors. The departure can only make M3b and M4 harder for B_W.
 - D_W stays as it is, as ruling 14 says.
-- *What the development cubes now say about B_W* (seed 42, 8 draws; the 32 of the design make it slightly better): over the sequential-only D_WA with its additions 0.988 [0.973, 1.004] on device 1 and 0.951 [0.938, 0.963] on the changed sensors on flowers, but **1.028 [1.016, 1.041] on device 1 and 1.028 on device 2 on HSI-Drive**. The first headline of ruling 6
-  (a win over every regressor on the training sensor on both datasets) is therefore not expected; M4 and M3b are. Nothing of B_W is changed because of this.
+- *What the development cubes now say about B_W* (seed 42 of each method; added 07:35 UTC with the 32 draws of the design. The first version of this paragraph used records with 8 draws, which are 1.5 % (flowers) and 3.4 % (HSI-Drive) too high for B_W on device 1, and expected a loss on HSI-Drive.) B_W over each regressor with its additions, 64 cubes, no seed variance:
+
+| | D_W | D_WA, sequential only | D_WR |
+|---|---|---|---|
+| flowers, device 1 | 0.968 | 0.973 [0.960, 0.987] | 0.955 [0.942, 0.969] |
+| flowers, device 2 | 0.888 | 0.887 [0.869, 0.906] | 0.907 [0.894, 0.921] |
+| HSI-Drive, device 1 | 0.957 | **0.994 [0.985, 1.002]** | |
+| HSI-Drive, device 2 | 0.946 | 0.986 [0.977, 0.995] | |
+
+  The mixed D_WA would have been beaten by 3.7 % on HSI-Drive, device 1. Expected now: M3b and M4 hold; the first headline of ruling 6, which needs a win over every regressor on the training sensor on both datasets, probably fails on HSI-Drive as undecided. Nothing of B_W is changed because of this.
