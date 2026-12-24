@@ -148,6 +148,9 @@ GPUs about 45 h; part 1's report after about 21 h.
    does not contain, beats both networks on the calibration cubes of the earlier datasets. No network of this spec is trained until the spec
    `2026-12-21-spatial-linear-baseline-design.md` has run and this one is revised. The review and my check of it also scored that estimate and L on this phase's *calibration* patches
    (0.6-0.7 % against 1.7-1.8 % at 30 dB); no oral test patch was scored.
+2. (2026-12-24) A correction: the sentence "No test patch was scored" below, and the end of ruling 1, are wrong for the trial build. A code check on 2026-12-21 scored four patches of its fold 0 test list. No network
+   was trained on oral patches for a result and nothing was chosen from those scores. The build of Phase 6 draws the test lists again without these four and without every other oral patch scored so far.
+   Sections 3 to 5 of this spec are replaced by `2026-12-23-one-model-three-datasets-design.md`.
 
 Before this spec was committed: (a) the domain was built once in a temporary directory to test the code, and three trainings of a few
 hundred steps and one tiny end-to-end run (64 training files, one epoch) were made on it; the end-to-end run scored six *calibration* patches of
