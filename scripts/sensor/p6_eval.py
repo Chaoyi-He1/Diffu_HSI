@@ -51,7 +51,7 @@ from scripts.sensor.p6_make_test_cubes import test_files  # noqa: E402
 
 TURNS = {w: D6.symmetry(w) for w in D6.WORLDS}
 KIND5 = dict(B='B_W', D='D_WA')                  # Phase 5's names of the two methods
-POOLED_RECIPE = dict(RECIPE, steps=24000, n_train=27000)
+RECIPES = dict(O=dict(RECIPE, stopping=D6.STOPPING['O']), P=dict(RECIPE, steps=24000, n_train=27000, stopping=D6.STOPPING['P']))       # of the parts of Phase 6
 READING = tuple(k for k in TRAIN_KEYS if k not in ('prior_sha256', 's_floor01'))         # of a sensor config: everything a reading can depend on
 sha = functools.lru_cache(maxsize=None)(file_sha256)
 
@@ -135,8 +135,14 @@ class Classical6:
         return out, took
 
 
+def weighted(world):
+    """Whether every cube counts by 1 / its own error energy in alpha, rho and the regressor's factors: in the worlds of Phase 6, where otherwise one dataset (pooled) or a few patches of one
+    person (oral, ruling 9) would decide them. In those of flowers and HSI-Drive the factors are Phase 5's."""
+    return world.dom not in N.DOMS
+
+
 class OwnErrorFactors(WD.Factors):
-    """Every cube counts by 1 / its own error energy under W (the pooled worlds: no dataset may outweigh the others)."""
+    """Every cube counts by 1 / its own error energy under W."""
 
     def add(self, d, y):
         super().add(d, y, 1.0 / (y ** 2).sum((1, 2, 3)))
@@ -149,7 +155,7 @@ class Regressor6(E.Regressor):
         super().__init__(world, 'D_WA', lambda x, cond, t: torch.zeros_like(x), net, cube_mean, files); self.calls = dict(D=len(self.turns))
 
     def fit(self, files):
-        with swapped(WD, Factors=OwnErrorFactors) if self.world.dom in D6.POOLED else contextlib.nullcontext():
+        with swapped(WD, Factors=OwnErrorFactors) if weighted(self.world) else contextlib.nullcontext():
             return super().fit(files)
 
     def score(self, st, b, scale):
@@ -204,8 +210,8 @@ def joint(version, fold):
 
 def cube_mean(world, g):
     """(the part of the network g in this world, its provenance), checked by E.small_networks against the recipe, the world, the seed and the turns."""
-    pooled = world.dom in D6.POOLED
-    with swapped(N, SYMMETRY=TURNS), swapped(E, cube_mean_file=lambda dom, kind, seed: D6.part_file(g.kind, dom, seed), RECIPE=POOLED_RECIPE if pooled else RECIPE):
+    recipe = RECIPES.get(world.dom[0], RECIPE)
+    with swapped(N, SYMMETRY=TURNS), swapped(E, cube_mean_file=lambda dom, kind, seed: D6.part_file(g.kind, dom, seed), RECIPE=recipe):
         return E.small_networks(world, KIND5[g.kind], D6.part_seed(g, world.dom))
 
 
@@ -270,14 +276,16 @@ def as_phase5(d, g):
 
 
 def freeze():
-    """Write the manifest: every file that a score depends on, each checked. No cube is read."""
+    """Write the manifest: every file that a score depends on, each checked; no network that did not learn. No cube is read."""
     if os.path.exists(manifest_path()):
         raise FileExistsError(f'{manifest_path()}: the networks of Phase 6 are frozen')
     worlds = {w: World6(w, 'cpu') for w in D6.WORLDS}; groups = {}
     res = dict(worlds={w: world_files(w) for w in worlds}, mixtures={d: mixture(d)[1] for d in D6.SETS}, lists={d: named(list_file(d)) for d in D6.SETS},
                joint={f'{v}_f{f}': joint(v, f) for v in 'SP' for f in D6.FOLDS})
     for g in D6.groups():
-        groups[D6.name_of(g)] = network_files([worlds[w] for w in D6.worlds_of(g)], g)[2]
+        groups[D6.name_of(g)] = q = network_files([worlds[w] for w in D6.worlds_of(g)], g)[2]
+        if D6.is_new(g):
+            SEL6.confirm(g, q['checkpoint'])
     for d in N.DOMS:
         old = frozen_networks(d)[0]; agree(res['mixtures'][d], old['groups']['classical']['mixture'], f'the mixture of {d} (Phase 5)')
         if [old[k] for k in E.fixed(worlds[d])] != list(E.fixed(worlds[d]).values()):
@@ -395,8 +403,7 @@ def make(world, group, name, manifest=None):
     if g.kind == 'D':
         m = Regressor6(world, net, part, files); prov.update(alpha_sha256=E.array_sha(m.alpha.cpu()))
     else:
-        weighted = functools.partial(WD.calibrate, weighted=True) if world.dom in D6.POOLED else WD.calibrate
-        with swapped(WD, calibrate=weighted):
+        with swapped(WD, calibrate=functools.partial(WD.calibrate, weighted=weighted(world))):
             net, rho = DEV.calibrated(WD.amp(net, part), world.trainers['uncond_w3'], files, world.data_root)
         m = Prior6(world, net, rho); prov.update(rho_sha256=E.array_sha(rho.cpu()), alpha_sha256=E.array_sha(net.alpha.cpu()))
     m.provenance = prov; return m

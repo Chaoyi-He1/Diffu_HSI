@@ -29,7 +29,7 @@ from scripts.sensor import queue_phase3cd as Q  # noqa: E402
 from scripts.sensor import queue_wiener_diffusion as W  # noqa: E402
 from scripts.sensor.check_run_args import differences  # noqa: E402
 from scripts.sensor.p6_floor_pilot import pilot_file, pilot_run  # noqa: E402
-from scripts.sensor.p6_select_epoch import epoch_file  # noqa: E402
+from scripts.sensor.p6_select_epoch import check_at, check_file, epoch_file  # noqa: E402
 from scripts.sensor.queue_mixture_prior import args_check_job  # noqa: E402
 
 GPUS = (2, 3, 4, 5, 6)                           # the others belong to other projects or are kept free
@@ -78,14 +78,6 @@ def train_jobs(run, cmd, needs, dom, kind, free):
     """(the training, the check of its arguments); dom, kind: Phase 5's run it is compared with."""
     ref, allow = E.run_name(dom, KIND[kind], 42), ALWAYS + free; path = os.path.join(Q.run(ref), 'args.json')
     return dict(name=f'train_{run}', needs=needs, out=done(run), train=True, cmd=lambda g: cmd, ref=path, allow=allow), args_check_job(run, ref, allow)
-
-
-def check_at(g):
-    return 21 if g.version == 'L' else 20        # the control's first checkpoint from epoch 20 on
-
-
-def check_file(g):
-    return os.path.join(Q.run(D6.run_name(g)), f'check_epoch{check_at(g)}.json')
 
 
 def pilot_jobs():

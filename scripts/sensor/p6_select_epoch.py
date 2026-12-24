@@ -38,6 +38,15 @@ def epoch_file(g):
     return os.path.join(SEL.run_dir(D6.run_name(g)), 'epoch_p6.json')
 
 
+def check_at(g):
+    """The epoch of the check 'does it learn' (section 5): the control's first checkpoint from epoch 20 on is that of epoch 21."""
+    return 21 if g.version == 'L' else 20
+
+
+def check_file(g, epoch=None):
+    return os.path.join(SEL.run_dir(D6.run_name(g)), f'check_epoch{epoch or check_at(g)}.json')
+
+
 def candidates(g):
     """The epochs a network is chosen from: as many for every run."""
     step = D6.epochs_of(g) // N_CANDIDATES; return range(step, D6.epochs_of(g) + 1, step)
@@ -59,6 +68,19 @@ def selected(group):
     if {w: p['sha256'] for w, p in r['part'].items()} != now:
         raise ValueError(f"{path}: the epoch was chosen with the cube-mean parts {r['part']}, not with those in use ({now})")
     return int(r['epoch'])
+
+
+def confirm(g, checkpoint):
+    """Before a network is frozen: it learned, and `checkpoint` (epoch, sha256) is the very file its epoch was chosen on, not that of another training in the same folder."""
+    with open(check_file(g)) as f:
+        c = json.load(f)
+    if (c['group'], c['run'], c['epoch'], c['learns']) != (D6.name_of(g), D6.run_name(g), check_at(g), True):
+        raise ValueError(f"{check_file(g)}: {D6.name_of(g)} did not pass the check at epoch {check_at(g)} (learns: {c['learns']}); this needs a ruling (spec, section 5)")
+    with open(epoch_file(g)) as f:
+        r = json.load(f)
+    now = file_sha256(os.path.join(SEL.run_dir(D6.run_name(g)), f'checkpoint_epoch_{check_at(g)}.pth'))
+    if (r['epoch'], r['checkpoint_sha256'], c['checkpoint_sha256']) != (checkpoint['epoch'], checkpoint['sha256'], now):
+        raise ValueError(f'{D6.run_name(g)}: its checkpoints are not the ones on which it was checked and its epoch chosen')
 
 
 # ----------------------------------------------------------------------------- the run
@@ -114,7 +136,7 @@ def in_world(world):
 def part_of(g, world, device):
     """(the regressor's cube-mean part in a world, {path, sha256})"""
     path = D6.part_file('D', world, D6.part_seed(g, world)); st = torch.load(path, map_location='cpu', weights_only=False); prior = D6.spatial(world)[1]
-    want = dict(dom=world, seed=D6.part_seed(g, world), sensors='device1', symmetry=D6.symmetry(world), prior_sha256=file_sha256(prior))
+    want = dict(dom=world, seed=D6.part_seed(g, world), sensors='device1', symmetry=D6.symmetry(world), prior_sha256=file_sha256(prior), stopping=D6.STOPPING.get(world[0]))
     if {k: st.get(k) for k in want} != want:
         raise ValueError(f'{path} does not belong to {D6.name_of(g)} in the world {world}')
     return CubeMeanRegressor.load(WD.load_field(prior, device), st), dict(path=os.path.relpath(path, RESULTS_ROOT), sha256=file_sha256(path))
@@ -153,7 +175,7 @@ def main(argv=None):
     a = ap.parse_args(argv); device = torch.device(a.device); torch.backends.cuda.matmul.allow_tf32 = True; jobs, dead = [], []
     for name in a.groups:                        # everything is there before the first loss
         g = D6.parse(name); epochs = candidates(g) if a.check_epoch is None else [a.check_epoch]
-        out = epoch_file(g) if a.check_epoch is None else os.path.join(SEL.run_dir(D6.run_name(g)), f'check_epoch{a.check_epoch}.json')
+        out = epoch_file(g) if a.check_epoch is None else check_file(g, a.check_epoch)
         if not D6.is_new(g):
             raise ValueError(f"{name} is a network of Phase 5: its epoch is chosen (select_epoch_clean.selected)")
         if os.path.exists(out):
@@ -164,14 +186,15 @@ def main(argv=None):
         jobs.append((g, epochs, out))
     for g, epochs, out in jobs:
         t0 = time.time(); r = judge(g, epochs, device, a.data_root); finite = all(math.isfinite(x) for v in r['loss'].values() for x in v.values())
+        file_of = lambda e: file_sha256(os.path.join(SEL.run_dir(r['run']), f'checkpoint_epoch_{e}.pth'))
         show = lambda e: ', '.join(f'{s} {x:.4f}' for s, x in r['loss'][e].items())
         if a.check_epoch is not None:
-            learns = finite and all(x < 1.0 for x in r['loss'][a.check_epoch].values()); E.SE.write_record(out, dict(r, epoch=a.check_epoch, learns=learns)); dead += [] if learns else [D6.name_of(g)]
+            learns = finite and all(x < 1.0 for x in r['loss'][a.check_epoch].values()); E.SE.write_record(out, dict(r, epoch=a.check_epoch, checkpoint_sha256=file_of(a.check_epoch), learns=learns)); dead += [] if learns else [D6.name_of(g)]
             print(f"{r['run']}: epoch {a.check_epoch} {'learns' if learns else 'DOES NOT LEARN'} (loss over the untrained network's: {show(a.check_epoch)}), {time.time() - t0:.0f} s", flush=True)
             continue
         if not finite:
             raise ValueError(f"{r['run']}: losses that are not finite at the epochs {[e for e, v in r['loss'].items() if not all(map(math.isfinite, v.values()))]}: this needs a ruling")
-        best = min(r['mean'], key=r['mean'].get); E.SE.write_record(out, dict(r, epoch=best))
+        best = min(r['mean'], key=r['mean'].get); E.SE.write_record(out, dict(r, epoch=best, checkpoint_sha256=file_of(best)))
         print(f"{r['run']}: epoch {best} (mean {r['mean'][best]:.4f}: {show(best)}; epoch {epochs[-1]}: {r['mean'][epochs[-1]]:.4f}), {time.time() - t0:.0f} s", flush=True)
     if dead:
         sys.exit(f'these networks do not learn: {dead}; a change needs a ruling (spec, section 5)')

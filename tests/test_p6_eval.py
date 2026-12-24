@@ -79,10 +79,10 @@ def field_files(tmp, base, w, change):
 
 def part_state(kind, w, seed, cfg, prior, **change):
     f = WD.load_field(prior, CPU); torch.manual_seed(seed); m = (CubeMean if kind == 'B' else CubeMeanRegressor)(f, 4, RECIPE['width'], symmetry=D6.symmetry(w))
-    how = P.POOLED_RECIPE if w == 'P0' else RECIPE
+    how = P.RECIPES.get(w[0], RECIPE)
     with open(cfg) as c:
         sensor = dict(sensors='device1', sensor_config_sha=training_sha(json.load(c))) if kind == 'D' else {}
-    return dict(m.state(), dom=w, seed=seed, prior_sha256=file_sha256(prior), monitoring_loss=[0.5] * 4, **{k: how[k] for k in ('steps', 'far', 'n_train')}, **sensor, **change)
+    return dict(m.state(), dom=w, seed=seed, prior_sha256=file_sha256(prior), monitoring_loss=[0.5] * 4, **{k: how[k] for k in ('steps', 'far', 'n_train', 'stopping') if k in how}, **sensor, **change)
 
 
 @pytest.fixture(scope='module')
@@ -112,7 +112,7 @@ def layout(m, s, home):
             (D6, 'clean_files', lambda name, root=None: s['own'][name]), (D6, 'factor_files', fold0), (D6, 'pooled_factors', lambda f, root=None: {d: fold0(d)[:2] for d in D6.members(f)}),
             (D6, 'TEST2', str(s['tmp'] / 'test2.json')), (D6, 'ROOT6', str(home / 'p6')), (D6, 'SETS', ('F', 'V', 'O0')), (D6, 'WORLDS', WORLDS), (D6, 'FOLDS', (0,)), (D6, 'FOLD_SEEDS', {0: (42,)}),
             (D6, 'POOLED_SEEDS', {0: (42,)}), (E, 'SEEDS', dict.fromkeys('FV', (42,))), (E, 'KINDS', dict.fromkeys('FV', ('D_WA',))), (E, 'K', 3), (E, 'STEPS', 2), (E, 'FACTOR_SNRS', (60.0, 20.0)),
-            (E, 'WORKERS', 0), (E, 'RECIPE', RECIPE), (P, 'RECIPE', RECIPE), (P, 'POOLED_RECIPE', dict(P.POOLED_RECIPE, width=RECIPE['width'])), (E, 'run_dir', run), (SEL, 'run_dir', run),
+            (E, 'WORKERS', 0), (E, 'RECIPE', RECIPE), (P, 'RECIPE', RECIPE), (P, 'RECIPES', {k: dict(r, width=RECIPE['width']) for k, r in P.RECIPES.items()}), (E, 'run_dir', run), (SEL, 'run_dir', run),
             (P5, 'SENSOR_DIR', str(home)), (P, 'SENSOR_DIR', str(home)), (P, 'DATA_ROOT', s['root']), (P, 'RESULTS_ROOT', str(home)), (E, 'RESULTS_ROOT', str(home)),
             (E.SE, 'EVAL_DIR', str(home / 'eval')), (E, 'check_tree', lambda: None), (P.DEV, 'rho_steps', lambda tr: LEVELS(tr, 4))):
         m.setattr(where, name, value)
@@ -146,7 +146,9 @@ def chosen(s, g, epoch):
     """The epoch file of a network: that of Phase 6, or Phase 5's for its specialists."""
     d, run = s['run'](D6.run_name(g)), D6.run_name(g); shas = {w: dict(sha256=file_sha256(D6.part_file(g.kind, w, 42))) for w in D6.worlds_of(g)} if g.kind == 'D' else {}
     if D6.is_new(g):
-        return json.dump(dict(group=D6.name_of(g), run=run, epoch=epoch, part=shas), open(f'{d}/epoch_p6.json', 'w'))
+        at, early = SEL6.check_at(g), f'{d}/checkpoint_epoch_{SEL6.check_at(g)}.pth'; open(early, 'w').write(run); of = dict(group=D6.name_of(g), run=run); put = lambda path, r: open(path, 'w').write(json.dumps(r))
+        put(SEL6.check_file(g), dict(of, epoch=at, learns=True, checkpoint_sha256=file_sha256(early)))
+        return put(f'{d}/epoch_p6.json', dict(of, epoch=epoch, part=shas, checkpoint_sha256=file_sha256(f'{d}/checkpoint_epoch_{epoch}.pth')))
     json.dump(dict(run=run, epoch=epoch), open(f'{d}/epoch_clean.json', 'w'))
     if g.kind == 'D':                            # the epoch that the bare network was given is another one, and not the one that Phase 6 uses
         json.dump(dict(run=run, epoch=epoch + 1), open(f'{d}/epoch_clean.json', 'w'))
@@ -269,15 +271,16 @@ def test_a_cube_scored_alone_keeps_its_noise(phase6):
     assert abs(wrong['B']['crps'][0] / every[1][0]['B']['crps'][3] - 1) > 1e-4      # other places, other draws
 
 
-# ------------------------------------------------------------------------------------------------ the pooled world
+# ------------------------------------------------------------------------------------------------ the factors
+@pytest.mark.parametrize('world,version', [('P0', 'P_f0'), ('O0', 'S_f0'), ('O0', '1_O0')])
 @torch.no_grad()
-def test_the_factors_of_the_pooled_world_are_weighted(phase6):
+def test_the_factors_of_the_pooled_and_oral_worlds_are_weighted(phase6, world, version):
     """Against least squares by hand: a cube counts by 1 / its own error energy under W, in the regressor's factors and in alpha and rho."""
-    s = phase6; w = P.World6('P0', 'cpu', s['root']); f = w.field; d, b = P.make(w, 'D_P_f0_s42', 'O0'), P.make(w, 'B_P_f0_s42', 'O0'); fs = P.factor_files('P0')
-    assert len(fs) == 6 and len(d.turns) == 2
+    s = phase6; w = P.World6(world, 'cpu', s['root']); f = w.field; d, b = P.make(w, f'D_{version}_s42', 'O0'), P.make(w, f'B_{version}_s42', 'O0'); fs = P.factor_files(world); m = len(fs)
+    assert m == (6 if world == 'P0' else 3) and len(d.turns) == 2
     ds = P.HFDSensorSim(s['root'], 'test', w.cfg, setting=dict(mode='sequential', snr_db=20.0), prior_path=w.prior_path)
     ds.img_list = [os.path.normpath(os.path.join(s['root'], q)) for q in fs]; ds.set_epoch(2)
-    B = ds.collate_fn([ds[i] for i in range(6)]); W, y = B['x0_hat'].double(), B['x'].double() - B['x0_hat'].double()
+    B = ds.collate_fn([ds[i] for i in range(m)]); W, y = B['x0_hat'].double(), B['x'].double() - B['x0_hat'].double()
     axes = lambda e: torch.einsum('kdc,bdk->bck', f.V[f.idx], f.dct(e))
     e = d.averaged(B['x0_hat'], B['s_post']); e = e + (E.part_means(d.cm, ds, 0, B, CPU) - e.mean((2, 3)))[:, :, None, None] - W; u, v = axes(e), axes(y)
     r = 1 / torch.sqrt((y ** 2).sum((1, 2, 3)))[:, None]
@@ -290,6 +293,7 @@ def test_the_factors_of_the_pooled_world_are_weighted(phase6):
     plain, _ = WD.calibrate(WD.amp(b.net.net, b.net.cube_mean), tr, [torch.stack(x)], steps)
     torch.testing.assert_close(b.net.alpha, alpha); torch.testing.assert_close(b.rho, rho); assert float((alpha - plain).abs().max()) > 1e-3
     assert WD.calibrate.__name__ == 'calibrate' and WD.Factors is not P.OwnErrorFactors    # given back
+    assert [P.weighted(P.World6(v, 'cpu', s['root'])) for v in 'FV'] == [False, False]      # Phase 5's own factors there
 
 
 # ------------------------------------------------------------------------------------------------ the manifest
@@ -314,7 +318,9 @@ G = lambda name: D6.parse(name)
 @pytest.mark.parametrize('what,match', [
     ('another seed', 'does not fit this evaluation: seed'), ('another joint', 'does not fit this evaluation: .*prior_sha256'), ('another list', 'another file list'), ('no turns', 'augment_cubes'),
     ('a joint of other fields', "does not describe version S of fold 0 .*V: .'prior'"), ('part changed', 'was chosen with the cube-mean'), ('part of another recipe', 'steps: 8000, required 24000'),
-    ('Phase 5 changed', r'D_1_F_s42 \(Phase 5\), checkpoint is not what was frozen'), ('a copy', 'one checkpoint stands for several networks'), ('no epoch', 'epoch_p6.json')])
+    ('Phase 5 changed', r'D_1_F_s42 \(Phase 5\), checkpoint is not what was frozen'), ('a copy', 'one checkpoint stands for several networks'), ('no epoch', 'epoch_p6.json'),
+    ('part stopped by another rule', 'stopping: None, required .mean of the ratios of the two persons'), ('does not learn', 'did not pass the check at epoch 21'), ('not checked', 'check_epoch20.json'),
+    ('trained again', 'not the ones on which it was checked'), ('early epochs of another training', 'not the ones on which it was checked')])
 def test_what_is_not_frozen(phase6, what, match):
     s = phase6; again = lambda name, **k: network(s, G(name), 7, dict(B='uncond_w3', D='regress_fam')[name[0]], **k); dir_of = lambda name: s['run'](D6.run_name(G(name)))
     if what == 'another seed':
@@ -335,7 +341,17 @@ def test_what_is_not_frozen(phase6, what, match):
         chosen(s, G('D_1_F_s42'), 8)
     elif what == 'a copy':                       # the specialist's file under the name of the 300-epoch control: its meta says what it should
         a, b = (torch.load(f'{dir_of(n)}/checkpoint_epoch_7.pth', weights_only=False) for n in ('B_L_F_s42', 'B_1_F_s42')); assert a['meta'] == b['meta']
-        q = f"{dir_of('B_L_F_s42')}/checkpoint_epoch_7.pth"; os.remove(q); os.link(f"{dir_of('B_1_F_s42')}/checkpoint_epoch_7.pth", q)
+        q = f"{dir_of('B_L_F_s42')}/checkpoint_epoch_7.pth"; os.remove(q); os.link(f"{dir_of('B_1_F_s42')}/checkpoint_epoch_7.pth", q); chosen(s, G('B_L_F_s42'), 7)
+    elif what == 'part stopped by another rule':
+        st = part_state('D', 'O0', 42, *D6.spatial('O0')); del st['stopping']; torch.save(st, s['part']('D', 'O0', 42)); [chosen(s, G(n), 7) for n in ('D_1_O0_s42', 'D_S_f0_s42')]
+    elif what == 'does not learn':
+        p = SEL6.check_file(G('D_L_V_s42')); r = dict(read(p), learns=False); open(p, 'w').write(json.dumps(r))
+    elif what == 'not checked':
+        os.remove(SEL6.check_file(G('B_S_f0_s42')))
+    elif what == 'trained again':                # the same training in the same folder, with other weights; its epoch file is the old one
+        p = f"{dir_of('B_S_f0_s42')}/checkpoint_epoch_7.pth"; ck = torch.load(p, weights_only=False); k = next(iter(ck['model_state_dict'])); ck['model_state_dict'][k] += 1; torch.save(ck, p)
+    elif what == 'early epochs of another training':
+        open(f"{dir_of('D_1_O0_s42')}/checkpoint_epoch_20.pth", 'a').write('x')
     else:
         os.remove(f"{dir_of('B_P_f0_s42')}/epoch_p6.json")
     P.sha.cache_clear()

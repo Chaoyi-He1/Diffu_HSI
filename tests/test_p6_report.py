@@ -217,11 +217,11 @@ def test_planted_effects_are_found(full):
         e = c[key][n][r]; assert abs(e['log'] - w) < 5 * e['se'] and e['se'] < 0.006 and e['ratio'] == pytest.approx(np.exp(e['log'])) and 'true_dataset' not in e, (key, n, r, e)
     assert res['cubes'] == dict(F=dict(cubes=152, clusters=76), V=dict(cubes=100, clusters=12), O=dict(cubes=150, clusters=13)) and res['wrong_picks'] == 0
     near = res['flowers_without_the_five_classes']; assert near['cubes'] == 142 and near['comparisons']['Q1-S']['F']['log'] == pytest.approx(R.Scores.compare(S, R.CONTRASTS['Q1-S'], R.MEAN, near=False)['F']['log'])
-    st = res['statements']['S']; assert st['Q1']['outcome'] == st['Q2']['outcome'] == 'below' and re.match(r'the single diffusion model is the more accurate one, by [56]\.\d %, on all three datasets: 0\.9', st['Q2']['sentence'])
-    assert re.match(r'having several datasets favours the diffusion model, by [23]\.\d %, on all three datasets; it costs the regressor more: 0\.9', st['Q1']['sentence'])
+    st = res['statements']['S']; assert st['Q1']['outcome'] == st['Q2']['outcome'] == 'below' and re.match(r'the single diffusion model is the more accurate one on the mean over the three datasets, by [56]\.\d %, and on each of them alone: 0\.9', st['Q2']['sentence'])
+    assert re.match(r'having several datasets favours the diffusion model on the mean over the three datasets, by [23]\.\d %, and on each of them alone; it costs the regressor more: 0\.9', st['Q1']['sentence'])
     assert res['statements']['Q2_without_Q1'] is None and res['statements']['control'].startswith('longer training alone')
-    assert res['statements']['P_sentences'][0].startswith('Q1-P: with one network and one set of statistics the diffusion model loses less; this is the cost of both together') and len(res['statements']['P_sentences']) == 2
-    assert res['statements']['Q3']['B_S / switch']['F'] == 'worse, but at most 5 % worse than the switch' and res['statements']['Q3']['D_P / switch']['V'].startswith('worse; not established')
+    assert res['statements']['P_sentences'][0].startswith('Q1-P: with one network and one set of statistics the diffusion model loses less on the mean over the three datasets; this is the cost of both together') and len(res['statements']['P_sentences']) == 2
+    assert res['statements']['Q3']['B_S / switch']['F'] == 'worse, but at most 5 % worse than the switch' and res['statements']['Q3']['D_P / switch']['V'] == 'worse than the switch, by more than 5 %'
     ctrl = res['control']; assert all(abs(ctrl[n]['log'] - w) < 5 * ctrl[n]['se'] for n, w in (('B_L / B_1 F', -0.005), ('D_L / D_1 V', -0.002), ('(B_L / B_1) / (D_L / D_1) mean of F and V', -0.003)))
     add = res['other_datasets']; assert len(add) == 6 and all(abs(e['B / right']['log'] - 2.3) < 0.05 and abs(e['B / D']['log'] + 0.03) < 0.02 for e in add.values())
     rows = res['table'][R.MEAN]['O']; both = lambda a, b, k='rmse_pct': np.log(rows[a][k] / rows[b][k])
@@ -297,18 +297,18 @@ def judged(q1, q2, loss_b=1.0, loss_d=1.0, version='S', lead=0.98):
 
 
 def test_every_sentence_of_the_main_table():
-    say = lambda q, *a, **k: judged(*a, **k)[0][q]
-    j = say('Q2', rows(1.0), rows(0.97, F=0.97)); assert j['outcome'] == 'below' and j['sentence'] == 'the single diffusion model is the more accurate one, by 3.0 %: 0.970 [0.960, 0.980]'
-    j = say('Q2', rows(1.0), rows(1.05, *[1.05] * 3)); assert j['sentence'].startswith('the single regressor is the more accurate one, by 4.8 %, on all three datasets: 1.050')
-    j = say('Q1', rows(0.96, F=0.96), rows(1.0)); assert j['sentence'] == 'having several datasets favours the diffusion model, by 4.0 %: 0.960 [0.950, 0.970]' and not j['costs_the_loser_more']
+    say = lambda q, *a, **k: judged(*a, **k)[0][q]; M = 'on the mean over the three datasets'
+    j = say('Q2', rows(1.0), rows(0.97, F=0.97)); assert j['outcome'] == 'below' and j['sentence'] == f'the single diffusion model is the more accurate one {M}, by 3.0 %: 0.970 [0.960, 0.980]'
+    j = say('Q2', rows(1.0), rows(1.05, *[1.05] * 3)); assert j['sentence'].startswith(f'the single regressor is the more accurate one {M}, by 4.8 %, and on each of them alone: 1.050')
+    j = say('Q1', rows(0.96, F=0.96), rows(1.0)); assert j['sentence'] == f'having several datasets favours the diffusion model {M}, by 4.0 %: 0.960 [0.950, 0.970]' and not j['costs_the_loser_more']
     j = say('Q1', rows(0.96), rows(1.0), loss_d=1.04); assert '; it costs the regressor more: ' in j['sentence'] and '; it costs' not in say('Q1', rows(0.96), rows(1.0), loss_b=1.04)['sentence']
-    j = say('Q1', rows(1.05), rows(1.0), loss_b=1.04); assert j['sentence'].startswith('having several datasets favours the regressor, by 4.8 %; it costs the diffusion model more: ')
+    j = say('Q1', rows(1.05), rows(1.0), loss_b=1.04); assert j['sentence'].startswith(f'having several datasets favours the regressor {M}, by 4.8 %; it costs the diffusion model more: ')
     j = say('Q1', rows(0.96, F=0.9, V=1.1), rows(1.0)); assert j['outcome'] == 'depends' and j['sentence'].startswith('depends on the dataset: flowers 0.900') and '0.960' not in j['sentence']
     j = say('Q2', rows(1.0), rows(1.0, F=0.9, O=1.1)); assert j['outcome'] == 'depends'                 # also when the mean says nothing
-    j = say('Q1', rows(0.96, V=1.1), rows(1.0)); assert j['outcome'] == 'open' and j['sentence'].startswith('not established: 0.960') and j['sentence'].endswith('; the interval of HSI-Drive lies on the other side of 1')
-    j = say('Q1', rows(1.005), rows(1.0)); assert j['outcome'] == 'small' and j['sentence'].startswith('having several datasets changes the balance between the methods by less than 3 %: 1.005')
-    j = say('Q1', rows(0.985), rows(1.0)); assert j['outcome'] == 'below' and j['sentence'].endswith('; having several datasets changes the balance between the methods by less than 3 %')
-    j = say('Q1', rows(row(1.0, 0.04)), rows(1.0)); assert j['outcome'] == 'open' and j['sentence'].startswith('not established: 1.000') and say('Q2', rows(1.0), rows(1.0))['outcome'] == 'open'
+    j = say('Q1', rows(0.96, V=1.1), rows(1.0)); assert j['outcome'] == 'open' and j['sentence'].startswith(f'not established {M}: 0.960') and j['sentence'].endswith('; the interval of HSI-Drive lies on the other side of 1')
+    j = say('Q1', rows(1.005), rows(1.0)); assert j['outcome'] == 'small' and j['sentence'].startswith(f'having several datasets changes the balance between the methods by less than 3 % {M}: 1.005')
+    j = say('Q1', rows(0.985), rows(1.0)); assert j['outcome'] == 'below' and j['sentence'].endswith(f'; having several datasets changes the balance between the methods by less than 3 % {M}')
+    j = say('Q1', rows(row(1.0, 0.04)), rows(1.0)); assert j['outcome'] == 'open' and j['sentence'].startswith(f'not established {M}: 1.000') and say('Q2', rows(1.0), rows(1.0))['outcome'] == 'open'
     # Holm: the smaller p below 0.025, then the other below 0.05
     out = lambda p1, p2: [judged(rows(row(0.95, 0.06, p1)), rows(row(0.95, 0.06, p2)))[0][q]['outcome'] for q in ('Q1', 'Q2')]
     assert out(0.024, 0.049) == ['below', 'below'] and out(0.026, 0.049) == ['open', 'open'] and out(0.051, 0.001) == ['open', 'below'] and out(0.04, 0.6) == ['open', 'open']
@@ -316,27 +316,31 @@ def test_every_sentence_of_the_main_table():
 
 
 def test_the_sentence_when_only_the_lead_is_found():
-    both = lambda *a, **k: R.together(*judged(*a, **k)); fixed = 'the single diffusion model is the more accurate one, by about the lead it also has with separate models; no effect of the number of datasets was found'
-    assert both(rows(1.0), rows(0.97)) == fixed + ' (separate models, B_1 / D_1: 0.980 [0.970, 0.990])' and both(rows(row(1.0, 0.05)), rows(0.97)).startswith(fixed)
-    assert both(rows(1.0), rows(0.97), lead=1.0).endswith('where this lead is not established)') and both(rows(1.0), rows(1.03), lead=1.03).startswith('the single regressor is the more accurate one, by about the lead')
+    both = lambda *a, **k: R.together(*judged(*a, **k)); M = 'on the mean over the three datasets'; end = f'; no effect of the number of datasets was established {M}'; b, d = (f'the single {w} is the more accurate one {M}' for w in ('diffusion model', 'regressor'))
+    also, open_, not_it = ', by about the lead it also has with separate models', '; whether it also has this lead with separate models, or owes it to the joint training, is not established', '; with separate models it is the '
+    assert both(rows(1.0), rows(0.97)) == both(rows(row(1.0, 0.05)), rows(0.97)) == f'{b}{also} (B_1 / D_1: 0.980 [0.970, 0.990]){end}' and both(rows(1.0), rows(1.03), lead=1.03) == f'{d}{also} (B_1 / D_1: 1.030 [1.020, 1.040]){end}'
+    for q2, who, other, against in ((0.97, b, 'regressor', 1.02), (1.03, d, 'diffusion model', 0.98)):       # both methods alike
+        assert both(rows(1.0), rows(q2), lead=1.0) == f'{who}{open_} (B_1 / D_1: 1.000 [0.990, 1.010]){end}' and both(rows(1.0), rows(q2), lead=against).startswith(f'{who}{not_it}{other} (B_1 / D_1: {against:.3f} ')
     assert both(rows(0.96), rows(0.97)) is None and both(rows(1.0), rows(1.0)) is None and both(rows(1.0, F=0.9, V=1.1), rows(0.97)) is None and both(rows(1.05), rows(0.97)) is None
 
 
 def test_the_sentences_of_version_P():
     p = lambda q1, q2, s1=1.0: (lambda j, c, s: R.version_p(j, s, c))(*judged(q1, q2, version='P'), judged(s1 if isinstance(s1, dict) else rows(s1), rows(1.0))[0])
-    got = p(rows(0.95), rows(0.96)); head = 'with one network and one set of statistics the diffusion model '
-    assert got[:2] == [f'Q1-P: {head}loses less; this is the cost of both together: 0.950 [0.941, 0.960]', f'Q2-P: {head}is more accurate; this is the cost of both together: 0.960 [0.950, 0.970]']
-    assert got[2] == 'nobody has to accept this handicap, because the reading tells the dataset; without it no difference was found' and len(p(rows(0.95), rows(1.0), 0.95)) == 2
+    got = p(rows(0.95), rows(0.96)); M = 'on the mean over the three datasets'; head = 'with one network and one set of statistics the diffusion model '; lead = '; with separate models B_1 / D_1 is 0.980 [0.970, 0.990]'
+    assert got[:2] == [f'Q1-P: {head}loses less {M}; this is the cost of both together: 0.950 [0.941, 0.960]', f'Q2-P: {head}is more accurate {M}, by 4.0 %: 0.960 [0.950, 0.970]{lead}']
+    rest = f'nobody has to accept the handicap of version P, because the reading tells the dataset; without it no difference was established {M}'
+    assert got[2] == p(rows(1.05), rows(1.0))[2] == rest and len(p(rows(0.95), rows(1.0), 0.95)) == len(p(rows(1.05), rows(1.0), 1.05)) == 2
     got = p(rows(0.95), rows(1.0), 1.05); assert got[1].startswith('Q2-P: not established') and 'no difference' not in got[2] and got[2].endswith('(version S): ' + judged(rows(1.05), rows(1.0))[0]['Q1']['sentence'])
-    got = p(rows(1.05), rows(0.96, F=0.9, V=1.1)); assert got[0].startswith('Q1-P: with one network and one set of statistics the regressor loses less') and got[1].startswith('Q2-P: depends on the dataset') and len(got) == 2
-    assert p(rows(1.005), rows(1.0))[0] == 'Q1-P: not established: 1.005 [0.995, 1.015]'     # the 3 % sentence speaks of the datasets alone, which version P cannot
+    got = p(rows(1.05), rows(0.96, F=0.9, V=1.1)); assert got[0].startswith('Q1-P: with one network and one set of statistics the regressor loses less') and got[1].startswith('Q2-P: depends on the dataset') and got[2:] == [rest]
+    assert p(rows(1.05), rows(1.04))[1] == f'Q2-P: with one network and one set of statistics the regressor is more accurate {M}, by 3.8 %: 1.040 [1.030, 1.050]{lead}'
+    assert p(rows(1.005), rows(1.0))[0] == f'Q1-P: not established {M}: 1.005 [0.995, 1.015]'     # the 3 % sentence speaks of the datasets alone, which version P cannot
     # each by its own 95 % interval, without Holm
     assert judged(rows(row(0.95, 0.05, 0.04)), rows(row(0.95, 0.05, 0.04)), version='P')[0]['Q1']['outcome'] == 'below'
 
 
 def test_the_sentences_of_Q3():
     assert R.q3(row(1.0)) == 'at most 5 % worse than the switch' and R.q3(row(1.02)) == 'worse, but at most 5 % worse than the switch' and R.q3(row(0.9)) == 'at most 5 % worse than the switch (its interval lies below 1)'
-    assert R.q3(row(1.06)) == 'worse; not established that it is at most 5 % worse than the switch' and R.q3(row(1.03, 0.04)) == 'not established that it is at most 5 % worse than the switch'
+    assert R.q3(row(1.07)) == 'worse than the switch, by more than 5 %' and R.q3(row(1.055)) == 'worse; not established that it is at most 5 % worse than the switch' and R.q3(row(1.03, 0.04)) == 'not established that it is at most 5 % worse than the switch'
 
 
 def test_datasets_that_disagree_and_a_verdict_of_the_31_bands():
@@ -344,7 +348,10 @@ def test_datasets_that_disagree_and_a_verdict_of_the_31_bands():
     effect = lambda k, v, d: log_effect(k, v, d) + (dict(F=0.03, V=-0.08, O=0.0)[d] if k + v == 'DS' else 0.0)
     recs = world(effect, seed=3, effect31=lambda k, v, d: 0.05 if k + v == 'BS' and d == 'O' else 0.0); S = R.collect(recs, frozen()); res = R.report(S, recs); st = res['statements']['S']; lines = R.text(res)
     assert st['Q1']['outcome'] == 'depends' and any(t.strip().startswith('Q1, ') and 'depends on the dataset: flowers 0.9' in t and '(p ' not in t for t in lines)
-    at = lines.index(next(t for t in lines if t.startswith(f'RATIOS, {R.MEAN} '))); ratios = {n: next(t for t in lines[at:] if t.strip().startswith(n)) for n in ('Q1-S', 'B_S / switch')}
+    at = lines.index(next(t for t in lines if t == f'RATIOS, {R.MEAN}')); ratios = {n: next(t for t in lines[at:] if t.strip().startswith(n)) for n in ('Q1-S', 'B_S / switch')}
+    end = lines.index('CONTROL: 300 epochs over 100'); every = [t for t in lines[at:end] if t.strip().startswith('Q1-S')]; assert len(every) == len(R.KEYS) + 1 and not any('mean of the three' in t for t in every)
+    main = lines.index(next(t for t in lines if t.strip().startswith('Q1, '))); assert lines[main + 1].strip().startswith('flowers 0.9') and 'mean of the three' not in lines[main + 1] and lines[main + 1].count(' [') == 4
+    third = next(t for t in lines if t.strip().startswith('3. ')); assert 'Q1 depends on the dataset' in third and '4. ' in lines[lines.index(third) + 1] and 'mean of the three depends on the dataset' in lines[lines.index(third) + 1]
     assert 'mean of the three' not in ratios['Q1-S'] and 'mean of the three' in ratios['B_S / switch'] and res['statements']['control'] is None
     c = res['comparisons'][R.MEAN]; assert c['Q1-S']['O']['verdict'] == 'below' and c['Q1-S']['O']['on_31_bands']['verdict'] == 'above' and c['Q1-S']['O']['differs_on_31_bands'] and not c['Q1-S']['F']['differs_on_31_bands']
     assert 'on the 31 bands 1.0' in ratios['Q1-S'] and 'another verdict' in ratios['Q1-S']
@@ -381,7 +388,7 @@ def test_the_report_is_written_once_from_the_two_folders(plain, tmp_path, monkey
     monkeypatch.setattr(P6, 'frozen', frozen); R.main(args); res = json.loads(out.read_text()); said = capsys.readouterr().out
     assert checked == ['tree', 'tree', ('abc', CODE)] and res['n_records'] == len(plain) and res['record_git_head'] == 'abc' and res['networks_sha256'] == sha('manifest') and res['monitoring_cubes_only'] is False
     assert not re.search(r'Q\d\d|img\d|ORAL', out.read_text()) and res['picks']['O without the persons of the probe']['device2_30']['n'] == 150 - sum(c in ('Q01', 'Q06') for f in range(3) for c in CLUSTERS[f'O{f}'])
-    assert all(t in said for t in ('MAIN STATEMENTS', 'the single diffusion model is the more accurate one, by', 'VERSION P', 'RIGHT PICKS', '68.0 M', '8. holds: networks of another dataset')) and res['text'] == said.splitlines()[:-1]
+    assert all(t in said for t in ('MAIN STATEMENTS', 'the single diffusion model is the more accurate one on the mean over the three datasets, by', 'VERSION P', 'HOW THIS IS READ', 'the three folds alone then hold the truth', 'RIGHT PICKS', '68.0 M', '8. holds: networks of another dataset')) and res['text'] == said.splitlines()[:-1]
     with pytest.raises(FileExistsError):
         R.main(args)
     # an oral record beside the ones that git tracks, and a label in the text of the report

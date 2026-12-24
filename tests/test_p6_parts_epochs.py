@@ -126,7 +126,7 @@ def parts(tmp_path, monkeypatch):
     """The script on synthetic coefficients of an oral and a pooled world; everything it reads and writes is in tmp_path. taken: the files whose coefficients were read."""
     f = WD.WienerField(spatial_prior(), CPU); prior, cfg, taken = str(tmp_path / 'w.npz'), str(tmp_path / 'c.json'), []; np.savez(prior, **spatial_prior()); WD.load_field(prior, CPU, first=True)
     (tmp_path / 'c.json').write_text(json.dumps(dict(default_training_fields(file_sha256(prior)), P_y=30.0, devices={}, e2_demosaic=[0.0] * 30, n_files_P_y=1, created='now', prior_path='w.npz')))
-    names = lambda s, what, n: [f'{s}/{what}{i}_1.mat' for i in range(n)]; stop = {s: names(s, 'stop', 12) for s in ('F', 'V', 'O0')}
+    names = lambda s, what, n: [f'{s}{i % 2 if what == "stop" else 9}/{what}{i}_1.mat' for i in range(n)]; stop = {s: names(s, 'stop', 12) for s in ('F', 'V', 'O0')}      # two monitoring persons
     (tmp_path / 'lists_oral_f0.json').write_text(json.dumps(dict(name='oral_f0', train=names('O0', 'train', 60), val=stop['O0'], calibration=[], test=[])))
     for where, name, value in ((D6, 'ROOT6', str(tmp_path)), (D6, 'spatial', lambda w: (cfg, prior)), (D6, 'stop_files', lambda s, root=None: stop[s]), (D6, 'pooled_stop', lambda fold, root=None: {s: stop[s] for s in D6.members(fold)}),
                                (PP.T, 'train_files', lambda s, root: names(s, 'train', 60)), (PP.T, 'coefficients', lambda m, files, dev: (taken.append(files), m.coefficients(cubes(f, len(files), len(taken))))[1])):
@@ -146,11 +146,12 @@ def as_scored(parts, monkeypatch, kind, world, recipe):
 
 @pytest.mark.parametrize('kind', ['B', 'D'])
 def test_a_part_is_trained_by_the_recipe_and_accepted_by_the_scoring(parts, fake_sensor_root, monkeypatch, kind):
-    for world, sets, recipe in (('O0', ['O0'], PP.RECIPE), ('P0', ['F', 'V', 'O0'], dict(PP.RECIPE, steps=60, n_train=180))):
+    for world, sets, recipe in (('O0', ['O0'], dict(PP.RECIPE, stopping=D6.STOPPING['O'])), ('P0', ['F', 'V', 'O0'], dict(PP.RECIPE, steps=60, n_train=180, stopping=D6.STOPPING['P']))):
         parts.taken.clear(); parts.run(fake_sensor_root, '--kind', kind, '--world', world, '--seed', '42'); st = torch.load(D6.part_file(kind, world, 42), weights_only=False)
         assert dict(st, nets=len(st['nets'])).items() >= dict(recipe, world=world, dom=world, kind=kind, seed=42, symmetry='mirror', prior_sha256=file_sha256(parts.prior)).items() and list(st['sets']) == sets
         assert {s: q['symmetry'] for s, q in st['sets'].items()} == {s: 'square' if s == 'F' else 'mirror' for s in sets} and [len(q) for q in parts.taken] == [60] * len(sets) + [12] * len(sets)
-        np.testing.assert_allclose(st['monitoring_loss'], np.mean([q['monitoring_loss'] for q in st['sets'].values()], 0)); m, prov = as_scored(parts, monkeypatch, kind, world, recipe)
+        np.testing.assert_allclose(st['monitoring_loss'], np.mean([q['monitoring_loss'] for q in st['sets'].values()], 0)); np.testing.assert_allclose(st['monitoring_loss'], np.mean(st['monitoring_ratios'], 1))
+        assert np.shape(st['monitoring_ratios']) == (2, 2 if world == 'O0' else 3); m, prov = as_scored(parts, monkeypatch, kind, world, recipe)
         assert len(m.nets) == 2 and prov['sha256'] == file_sha256(D6.part_file(kind, world, 42)) and st['sets']['O0']['file_lists_sha256'] == file_sha256(D6.lists('O0'))
         with pytest.raises(FileExistsError):
             parts.run(fake_sensor_root, '--kind', kind, '--world', world, '--seed', '42')
@@ -161,6 +162,16 @@ def test_the_pooled_part_gets_the_turns_and_steps_of_the_spec(parts, fake_sensor
     parts.run(fake_sensor_root, '--kind', 'B', '--world', 'P0', '--seed', '42'); assert seen == dict(steps=60, far=0.3, turns=['square', 'mirror', 'mirror'], n=[60] * 3, m=[12] * 3, own='mirror')
 
 
+@pytest.mark.parametrize('kind,cls', [('B', CubeMean), ('D', CubeMeanRegressor)])
+def test_an_oral_part_is_stopped_by_the_mean_of_its_two_persons(parts, fake_sensor_root, monkeypatch, kind, cls):
+    """Ruling 8. The persons' patches alternate in the list; `fit` gets each person's own coefficients in one tensor, in the same rule for both methods."""
+    seen = []; monkeypatch.setattr(cls, 'fit', lambda self, c, monitor, *a, **k: (seen.append((c, monitor, k)), [[0.4, 0.8], [0.5, 0.7]])[1]); parts.stop['O0'].append('O01/stop99_1.mat')
+    parts.run(fake_sensor_root, '--kind', kind, '--world', 'O0', '--seed', '42'); (c, monitor, k), = seen; assert torch.is_tensor(c) and len(c) == 60 and 'turns' not in k and [len(q) for q in monitor] == [6, 7]
+    m = cls(parts.field, PP.RECIPE['context'], 16, 2, symmetry='mirror'); every = m.coefficients(cubes(parts.field, 13, len(parts.taken)))
+    assert torch.equal(monitor[0], every[[0, 2, 4, 6, 8, 10]]) and torch.equal(monitor[1], every[[1, 3, 5, 7, 9, 11, 12]])
+    st = torch.load(D6.part_file(kind, 'O0', 42), weights_only=False); np.testing.assert_allclose(st['monitoring_loss'], [0.6, 0.6]); assert st['monitoring_ratios'] == [[0.4, 0.8], [0.5, 0.7]] and 'persons' in st['stopping']
+
+
 def test_parts_that_nobody_uses_or_wrong_patches_are_refused(parts, fake_sensor_root, monkeypatch):
     for args in (('B', 'F', '42'), ('B', 'O0', '43'), ('D', 'P0', '45')):
         with pytest.raises(ValueError, match='no network of Phase 6'):
@@ -168,7 +179,7 @@ def test_parts_that_nobody_uses_or_wrong_patches_are_refused(parts, fake_sensor_
     go = lambda: parts.run(fake_sensor_root, '--kind', 'B', '--world', 'P0', '--seed', '42'); monkeypatch.setitem(PP.RECIPE, 'n_train', 61)
     with pytest.raises(ValueError, match='expected 61'):
         go()
-    monkeypatch.setitem(PP.RECIPE, 'n_train', 60); parts.stop['V'][3] = 'V/train7_1.mat'
+    monkeypatch.setitem(PP.RECIPE, 'n_train', 60); parts.stop['V'][3] = 'V9/train7_1.mat'
     with pytest.raises(ValueError, match='V: 60 training patches, 1 of them'):
         go()
     assert not (parts.tmp / 'cube_mean').exists()
@@ -207,7 +218,7 @@ def runs(data, tmp_path, monkeypatch):
     for s in ('V', 'O0'):
         (tmp_path / f'lists_{s}.json').write_text(json.dumps([s]))
     for w in worlds:
-        torch.save(dict(CubeMeanRegressor(WD.load_field(worlds[w][1], CPU), 2, 8, 1, symmetry=D6.symmetry(w)).state(), dom=w, seed=42, sensors='device1', prior_sha256=file_sha256(worlds[w][1])), tmp_path / f'part_D_{w}_42.pt')
+        torch.save(dict(CubeMeanRegressor(WD.load_field(worlds[w][1], CPU), 2, 8, 1, symmetry=D6.symmetry(w)).state(), dom=w, seed=42, sensors='device1', prior_sha256=file_sha256(worlds[w][1]), stopping=D6.STOPPING.get(w[0])), tmp_path / f'part_D_{w}_42.pt')
     for v in 'SP':
         parts = [dict(set=s, world=s if v == 'S' else 'P0', symmetry=D6.symmetry(s), sha256=PE.files_of(s if v == 'S' else 'P0', s)) for s in ('F', 'V', 'O0')]
         (tmp_path / f'joint_{v}_f0.json').write_text(json.dumps(dict(version=v, fold=0, parts=parts)))
@@ -251,6 +262,7 @@ def test_the_epoch_of_a_joint_network_is_the_lowest_mean_of_the_datasets_ratios(
     for e, size in (('1', 0.5), ('3', 0.75)):
         loss = by_hand(runs, name, size); assert r['loss'][e] == pytest.approx({s: loss[s] / start[s] for s in start}, rel=1e-5) and r['mean'][e] == pytest.approx(np.mean(list(r['loss'][e].values())))
     worlds = {'B': [], 'DS': ['F', 'V', 'O0'], 'DP': ['P0']}['B' if name[0] == 'B' else 'D' + name[2]]; assert list(r['part']) == worlds and r['files_sha256']['V'] == E.list_sha(runs.clean['V'])
+    assert r['checkpoint_sha256'] == file_sha256(str(d / 'checkpoint_epoch_2.pth'))
     with pytest.raises(FileExistsError):
         runs.main(name)
     if worlds:
@@ -274,7 +286,7 @@ def test_does_it_learn(runs, monkeypatch):
         runs.main('B_S_f0_s42')
     with pytest.raises(SystemExit, match=bad):
         runs.main('B_S_f0_s42', '--check_epoch', '1')
-    r = read(d / 'check_epoch1.json'); assert not r['learns'] and all(v > 1 for v in r['loss']['1'].values()) and not (d / 'epoch_p6.json').exists()
+    r = read(d / 'check_epoch1.json'); assert r['checkpoint_sha256'] == file_sha256(str(d / 'checkpoint_epoch_1.pth')) and not r['learns'] and all(v > 1 for v in r['loss']['1'].values()) and not (d / 'epoch_p6.json').exists()
     e = runs.add('B_P_f0_s42', (1.0, 1.0, 1.0)); real = PE.SEL.diffusion_loss; value = [None]
     monkeypatch.setattr(PE.SEL, 'diffusion_loss', lambda meta, s, *a: lambda net: 2.0 if net is WD.zero_net else value[0][s]); value[0] = dict(F=1.0, V=1.9, O0=1.0); runs.main('B_P_f0_s42', '--check_epoch', '2')
     r = read(e / 'check_epoch2.json'); assert r['learns'] and r['loss']['2'] == dict(F=0.5, V=0.95, O0=0.5) and real is not PE.SEL.diffusion_loss
@@ -300,6 +312,9 @@ def test_runs_of_another_training_are_refused(runs, monkeypatch):
         assert not (d / 'epoch_p6.json').exists()
     runs.add('D_S_f0_s42', (0.1, 0.1, 0.1)); st = torch.load(runs.tmp / 'part_D_V_42.pt', weights_only=False); torch.save(dict(st, seed=43), runs.tmp / 'part_D_V_42.pt')
     with pytest.raises(ValueError, match='does not belong to D_S_f0_s42 in the world V'):
+        runs.main('D_S_f0_s42')
+    good = dict(st); torch.save(good, runs.tmp / 'part_D_V_42.pt'); st = torch.load(runs.tmp / 'part_D_O0_42.pt', weights_only=False); torch.save(dict(st, stopping=None), runs.tmp / 'part_D_O0_42.pt')
+    with pytest.raises(ValueError, match='does not belong to D_S_f0_s42 in the world O0'):       # stopped by the rule before ruling 8
         runs.main('D_S_f0_s42')
     j = read(runs.tmp / 'joint_S_f0.json'); j['parts'][1]['sha256']['basis'] = 'x'; (runs.tmp / 'joint_S_f0.json').write_text(json.dumps(j))
     with pytest.raises(ValueError, match='does not describe version S of fold 0'):

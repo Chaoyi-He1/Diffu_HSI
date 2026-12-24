@@ -205,3 +205,17 @@ The rulings below were written on 2026-12-24 after the oral patches, the test li
 - The regressor's runs all see the same noise and turns, those of B_W do not (Phase 5, ruling 14). If this hid as much variation as a run of B_W shows in all, the intervals of Q1 and Q2 would be wider by about 0.01 percentage points (0.04 with twice as much). Stated, not corrected.
 
 **Ruling 7, the queue.** Checks, cube-mean parts and epoch choices get one place per GPU besides the trainings, so that "does it learn" is answered soon after epoch 20 also when few GPUs are free. Only GPUs 2-6 on which nobody else runs get new jobs, so the trainings can take longer than the 35 h of section 9.
+
+The rulings below were written on 2026-12-24 after the last part of the independent review, while the first 22 trainings ran (epoch 4 of 100). No cube-mean part of this phase had been trained for use, no epoch chosen and no trained network scored. The review measured them on training and monitoring patches with untrained image networks; no test patch was read.
+They change nothing that a running training sees.
+
+**Ruling 8, which step of an oral cube-mean part is kept.** The step with the lowest mean over the fold's two monitoring persons of (loss / the field's or W's loss), for both methods; before, both persons' losses were summed. In fold 1 five patches of one person hold 80 % of that person's loss and decided the step alone: the part of B_W was stopped at step 250-1,250 of 8,000
+and was then nearly useless, that of the regressor hardly changed. On persons who take no part in the choice the new rule makes B_W 0.4 % better in fold 1 (five of six persons gain) and the regressor 0.1 % worse; nothing changes in folds 0 and 2. The parts of version P already use the mean over their datasets. A part states its rule, and scoring and epoch choice refuse another one.
+
+**Ruling 9, how cubes count in the oral factors.** In alpha, rho (B_W) and the regressor's factors every oral monitoring patch counts by 1 / its own error energy under the Gaussian estimate, as the cubes of the pooled worlds already do; before, plain sums. Again five patches of one person would decide the factors of fold 1. The judged number is a mean of log ratios, in which every patch counts
+the same. On persons who take no part: fold 1 B_W -0.9 %, regressor -0.4 %; fold 0 both -0.5 %. The factors of flowers and HSI-Drive stay those of Phase 5.
+
+**Rulings 8 and 9 favour B_W, and this was known when they were made.** Together they move B/D by about -0.4 % on oral patches and -0.1 to -0.15 % on the mean over the three datasets (expected half-width of its interval 1.0-1.4 %); in Q1 most of it cancels, because B_1 and B_S share parts and rules. The report says so. They were not compared on trained networks first, because
+that would have been a choice made after seeing B against D.
+
+**Ruling 10, what the freeze refuses.** A network without a passed check at epoch 20 (21 for the control), and one whose checkpoints are not the very files on which it was checked and its epoch was chosen. If trainings have to be repeated, their whole run folders are moved away first.

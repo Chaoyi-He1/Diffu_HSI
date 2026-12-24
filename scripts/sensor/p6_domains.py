@@ -41,6 +41,7 @@ FOLD_SEEDS = {0: (42, 45), 1: (43, 46), 2: (44, 47)}                            
 POOLED_SEEDS = {0: (42,), 1: (43,), 2: (44,)}
 TEST2 = os.path.join(SENSOR_DIR, 'lists_fresh_test2.json')                               # flowers and HSI-Drive (in git)
 N_FACTORS, N_STOP, N_STOP_POOLED = 200, 200, 96  # monitoring cubes: oral factors, oral stopping set, stopping set per dataset of a pooled part
+STOPPING = dict(O='mean of the ratios of the two persons', P='mean of the ratios of the three datasets')     # which step of a part is kept (ruling 8); stated in its file
 Group = collections.namedtuple('Group', 'kind version where seed')
 
 

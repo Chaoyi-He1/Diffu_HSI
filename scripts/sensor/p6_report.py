@@ -39,6 +39,7 @@ OUT = os.path.join(SENSOR_DIR, 'report__p6_one_model.json')
 SPEC = 'docs/superpowers/specs/2026-12-23-one-model-three-datasets-design.md'
 ROWS = ('F', 'V', 'O')                           # the datasets of the report; O: the 150 patches of O0, O1, O2, each under the networks of its fold
 SAID = dict(F='flowers', V='HSI-Drive', O='oral', mean='mean of the three')
+ON_MEAN = 'on the mean over the three datasets'
 N_CUBES = dict(F=152, V=100, O0=50, O1=50, O2=50)                                         # spec, section 4
 MEAN, MEAN3 = 'mean_of_4_snrs', 'mean_of_40_30_20'
 KEYS = {MEAN: D6.JUDGED, MEAN3: tuple(s for s in D6.JUDGED if not s.endswith('_60')), **{s: (s,) for s in D6.SETTINGS}}
@@ -54,6 +55,8 @@ READINGS = (
     '95 % interval. One dataset below 1 and another above decides first ("depends on the dataset"); a dataset on the other side than a significant mean makes it "not established".',
     'The sentence "less than 3 %" stands for Q1 if its 95 % interval lies inside 0.97-1.03 and Q1 is not established in a direction; if it is, it is added behind that sentence.',
     '"Costs the regressor (the diffusion model) more" needs the interval of its own loss, D_S / D_1 (B_S / B_1), mean over the datasets, above 1.',
+    'The sentences speak of the mean over the three datasets (ruling 6); the rows of the single datasets stand below them for every outcome. If a statement depends on the dataset, its mean is given in '
+    'this file but not in the text.',
     'By x %: how much lower the RMSE of the winner is (1 - ratio, or 1 - 1 / ratio where the ratio is above 1).',
     'The switch and version S use the same pick. On flowers and HSI-Drive a cube is picked once per fold, with the mixture of that fold\'s oral patches; the switch is there the mean over the three '
     'picks. A cube with a wrong pick gets the mean over all runs of the specialist that was picked; S its own runs with that dataset\'s tables.',
@@ -66,6 +69,10 @@ READINGS = (
     'Control (300 epochs over 100, seed 42 of both): one run each, so the interval counts the variance between the five specialists for both.',
     'Networks of another dataset: against all runs of the right specialist of the true dataset, at 30 dB.',
     'Version P is judged by its 95 % intervals with the same guard for datasets that disagree; its sentences are not corrected for their number, and neither are the rows of single datasets.',
+    'All runs of the regressor see the same noise and turns, those of the diffusion model do not, so the variance between the regressor\'s runs may be too small. If this hid as much variation as a run of '
+    'the diffusion model shows in all, the intervals of Q1 and Q2 would be wider by about 0.01 percentage points (0.04 with twice as much).',
+    'Rulings 8 and 9 (which step of an oral cube-mean part is kept; how the cubes count in the factors of the oral worlds) hold for both methods, but were made knowing that on monitoring patches, with '
+    'untrained image networks, they help the diffusion model more: together by about 0.4 % on the oral row of Q2 and 0.1 to 0.15 % on its mean.',
     'Storage counts the weights of the networks; the tables of a dataset (field, mixture, factors) come on top and are the same for the switch and version S.')
 
 
@@ -332,16 +339,16 @@ def by(e):
 def sentence(q, how, rows, costs=False):
     """The fixed sentence of a main statement. costs: the interval of the loser's own loss by joint training lies above 1."""
     e, who = rows['mean'], {'below': ('diffusion model', 'regressor'), 'above': ('regressor', 'diffusion model')}.get(how); each = '; '.join(f'{SAID[d]} {show(rows[d])}' for d in ROWS)
-    small = 'having several datasets changes the balance between the methods by less than 3 %'
+    small = f'having several datasets changes the balance between the methods by less than 3 % {ON_MEAN}'
     if how == 'depends':
         return f'depends on the dataset: {each}'
     if how == 'small':
         return f'{small}: {show(e)}'
     if how == 'open':
         against = [SAID[d] for d in ROWS if rows[d]['verdict'] not in ('open', 'below' if e['log'] < 0 else 'above')]
-        return f'not established: {show(e)}' + (f"; the interval of {' and '.join(against)} lies on the other side of 1" if against else '')
-    text = f'the single {who[0]} is the more accurate one, by {by(e):.1f} %' if q == 'Q2' else f'having several datasets favours the {who[0]}, by {by(e):.1f} %'
-    text += (', on all three datasets' if all(rows[d]['verdict'] == how for d in ROWS) else '') + (f'; it costs the {who[1]} more' if costs else '')
+        return f'not established {ON_MEAN}: {show(e)}' + (f"; the interval of {' and '.join(against)} lies on the other side of 1" if against else '')
+    text = (f'the single {who[0]} is the more accurate one' if q == 'Q2' else f'having several datasets favours the {who[0]}') + f' {ON_MEAN}, by {by(e):.1f} %'
+    text += (', and on each of them alone' if all(rows[d]['verdict'] == how for d in ROWS) else '') + (f'; it costs the {who[1]} more' if costs else '')
     return text + f': {show(e)}' + (f'; {small}' if q == 'Q1' and within(e) else '')
 
 
@@ -356,33 +363,35 @@ def judge(c, version='S'):
 
 
 def together(j, c):
-    """The sentence for 'Q2 holds and Q1 does not'; the lead with separate models stands next to it, because the sentence speaks of it."""
+    """The sentence for 'Q2 holds and Q1 does not'. It speaks of the lead with separate models only as far as B_1 / D_1 shows one."""
     how, lead = j['Q2']['outcome'], c['B_1 / D_1']['mean']
     if how not in ('below', 'above') or j['Q1']['outcome'] not in ('open', 'small'):
         return None
-    who = dict(below='diffusion model', above='regressor')[how]
-    return (f'the single {who} is the more accurate one, by about the lead it also has with separate models; no effect of the number of datasets was found (separate models, B_1 / D_1: {show(lead)}'
-            + ('' if lead['verdict'] == how else ', where this lead is not established') + ')')
+    who, other = ('diffusion model', 'regressor')[::1 if how == 'below' else -1]
+    then = {how: ', by about the lead it also has with separate models', 'open': '; whether it also has this lead with separate models, or owes it to the joint training, is not established'}.get(
+        lead['verdict'], f'; with separate models it is the {other}')
+    return f'the single {who} is the more accurate one {ON_MEAN}{then} (B_1 / D_1: {show(lead)}); no effect of the number of datasets was established {ON_MEAN}'
 
 
 def version_p(p, s, c):
     """The fixed sentences of version P: p, s = judge() of the two versions, c the comparisons."""
-    say, out = dict(Q1='loses less', Q2='is more accurate'), []
+    out = []
     for q in ('Q1', 'Q2'):
-        how = p[q]['outcome']
-        if how in ('below', 'above'):
-            out.append(f"{q}-P: with one network and one set of statistics {KIND['B' if how == 'below' else 'D']} {say[q]}; this is the cost of both together: {show(c[f'{q}-P']['mean'])}")
-        else:
-            out.append(f"{q}-P: {p[q]['sentence']}")
-    if p['Q1']['outcome'] == 'below' and s['Q1']['outcome'] != 'below':
-        out.append('nobody has to accept this handicap, because the reading tells the dataset; without it '
-                   + ('no difference was found' if s['Q1']['outcome'] in ('open', 'small') else f"(version S): {s['Q1']['sentence']}"))
+        how, e = p[q]['outcome'], c[f'{q}-P']['mean']; who = f"with one network and one set of statistics {KIND['B' if how == 'below' else 'D']}"
+        said = p[q]['sentence'] if how not in ('below', 'above') else f'{who} loses less {ON_MEAN}; this is the cost of both together: {show(e)}' if q == 'Q1' else (
+            f"{who} is more accurate {ON_MEAN}, by {by(e):.1f} %: {show(e)}; with separate models B_1 / D_1 is {show(c['B_1 / D_1']['mean'])}")
+        out.append(f'{q}-P: {said}')
+    if p['Q1']['outcome'] in ('below', 'above') and s['Q1']['outcome'] != p['Q1']['outcome']:
+        out.append('nobody has to accept the handicap of version P, because the reading tells the dataset; without it '
+                   + (f'no difference was established {ON_MEAN}' if s['Q1']['outcome'] in ('open', 'small') else f"(version S): {s['Q1']['sentence']}"))
     return out
 
 
 def q3(e):
     """J / 1 of one method, version and dataset."""
     kept, worse = e['ratio_hi'] < MARGIN, e['verdict'] == 'above'
+    if e['ratio_lo'] > MARGIN:
+        return 'worse than the switch, by more than 5 %'
     text = 'at most 5 % worse than the switch' if kept else 'not established that it is at most 5 % worse than the switch'
     return ('worse, but ' if kept else 'worse; ') + text if worse else text + (' (its interval lies below 1)' if e['verdict'] == 'below' else '')
 
@@ -525,15 +534,15 @@ def predictions(c, st, pick, ctrl, add):
     q = {f'{k} {d}': c[f'{k}_S / switch'][d] for k in 'DB' for d in ROWS}
     put('D_S / D_1 and B_S / B_1 between 0.98 and 1.04 on flowers and HSI-Drive, between 0.95 and 1.03 on oral patches',
         all(inside(e, *((0.98, 1.04) if n[-1] in 'FV' else (0.95, 1.03))) for n, e in q.items()), {n: show(e) for n, e in q.items()})
-    e, how = c['Q1-S']['mean'], st['S']['Q1']['outcome']
-    put('Q1 not established or "less than 3 %", estimate between 0.985 and 1.015', how in ('open', 'small') and inside(e, 0.985, 1.015), dict(Q1=show(e), outcome=how, users_expectation_met=how == 'below'))
+    e, how = c['Q1-S']['mean'], st['S']['Q1']['outcome']; mean = lambda q, v: 'depends on the dataset' if st[v][q]['outcome'] == 'depends' else show(c[f'{q}-{v}']['mean'])
+    put('Q1 not established or "less than 3 %", estimate between 0.985 and 1.015', how in ('open', 'small') and inside(e, 0.985, 1.015), dict(Q1=mean('Q1', 'S'), outcome=how, users_expectation_met=how == 'below'))
     r = c['Q2-S']
     put('Q2: estimate between 0.97 and 1.00; below 1 on flowers (0.95-0.99), not established on HSI-Drive',
-        inside(r['mean'], 0.97, 1.0) and r['F']['verdict'] == 'below' and inside(r['F'], 0.95, 0.99) and r['V']['verdict'] == 'open', {SAID[d]: show(r[d]) for d in ('mean', 'F', 'V')})
+        inside(r['mean'], 0.97, 1.0) and r['F']['verdict'] == 'below' and inside(r['F'], 0.95, 0.99) and r['V']['verdict'] == 'open', {SAID['mean']: mean('Q2', 'S'), **{SAID[d]: show(r[d]) for d in 'FV'}})
     q = {f'{k} {d}': c[f'{k}_P / {k}_S'][d] for k in 'BD' for d in ROWS}
     put('version P is worse than version S for both methods on every dataset (interval above 1), on oral patches by at least 5 %',
         all(e['verdict'] == 'above' and (n[-1] != 'O' or e['ratio'] >= 1.05) for n, e in q.items()), {n: show(e) for n, e in q.items()})
-    e = c['Q1-P']['mean']; put('Q1-P: interval below 1, estimate between 0.90 and 0.99', e['verdict'] == 'below' and inside(e, 0.90, 0.99), {'Q1-P': show(e)})
+    e = c['Q1-P']['mean']; put('Q1-P: interval below 1, estimate between 0.90 and 0.99', e['verdict'] == 'below' and inside(e, 0.90, 0.99), {'Q1-P': mean('Q1', 'P')})
     q = {f'{k} {d}': ctrl[f'{k}_L / {k}_1 {d}']['ratio'] for k in 'BD' for d in 'FV'}
     put('the 300-epoch control improves both methods by less than 2 %, B_W by more than D_WA, on flowers and on HSI-Drive',
         all(0.98 < x < 1.0 for x in q.values()) and all(q[f'B {d}'] < q[f'D {d}'] for d in 'FV'), q)
@@ -559,24 +568,25 @@ def text(res):
     """The report as lines."""
     st, c = res['statements'], res['comparisons']; out = []; add = out.append; depends = {f'{q}-{v}' for v in 'SP' for q in ('Q1', 'Q2') if st[v][q]['outcome'] == 'depends'}
 
+    folds = lambda e: f" [{e['folds']['ratio_lo']:.3f}, {e['folds']['ratio_hi']:.3f}]" if 'folds' in e else ''
+    rows = lambda n, q, more=lambda e: '': ' | '.join(f'{SAID[r]} {show(e)}{folds(e)}{more(e)}' for r, e in q.items() if not (n in depends and r == 'mean'))
+
     def marks(e):
         return (f"; on the 31 bands {show(e['on_31_bands'])}, another verdict" if e['differs_on_31_bands'] else '') + (f"; with the true dataset {show(e['true_dataset'])}" if 'true_dataset' in e else '')
-    add('MAIN STATEMENTS: version S, mean over the three datasets, device 1, mean of four SNRs (Holm over the two)')
+    add('In brackets 95 % intervals; a second pair of brackets, behind oral and mean, holds that of the three folds alone.')
+    add('MAIN STATEMENTS: version S, mean over the three datasets, device 1, mean of four SNRs (Holm over the two); below each its rows, every dataset by its own 95 % interval')
     for q, what in (('Q2', 'B_S / D_S'), ('Q1', '(B_S / B_1) / (D_S / D_1)')):
-        j = st['S'][q]; add(f"  {q}, {what}: {j['sentence']}" + ('' if j['outcome'] == 'depends' else f" (p {j['p']:.2g}, Holm {j['p_holm']:.2g})"))
+        j = st['S'][q]; add(f"  {q}, {what}: {j['sentence']}" + ('' if j['outcome'] == 'depends' else f" (p {j['p']:.2g}, Holm {j['p_holm']:.2g})")); add(f"      {rows(f'{q}-S', c[MEAN][f'{q}-S'])}")
         for k, said in (('on_31_bands', 'on the 31 bands'), ('with_the_true_dataset', 'with the true dataset instead of the pick')):
             if k in j and (j[k]['differs'] or k != 'on_31_bands'):
                 add(f"      {said}: {j[k]['sentence']}" + (' (another verdict)' if j[k]['differs'] else ''))
     out.extend(f'  {t}' for t in (st['Q2_without_Q1'], st['control']) if t)
-    add('VERSION P (reported, 95 % intervals)'); out.extend(f'  {t}' for t in st['P_sentences'])
-    add('Q3, one model against the switch (reported, 95 % intervals)'); out.extend(f'  {n}, {SAID[r]}: {t}: {show(c[MEAN][n][r])}{marks(c[MEAN][n][r])}' for n, q in st['Q3'].items() for r, t in q.items())
-    for key, rows in c.items():
-        add(f'RATIOS, {key} (95 % intervals; three folds alone in brackets behind oral and mean)')
-        for n, q in rows.items():
-            add(f'  {n:16s}' + ' | '.join(f'{SAID[r]} {show(e)}' + (f" [{e['folds']['ratio_lo']:.3f}, {e['folds']['ratio_hi']:.3f}]" if 'folds' in e else '') + marks(e)
-                                           for r, e in q.items() if not (key == MEAN and n in depends and r == 'mean')))
+    add('VERSION P (reported, 95 % intervals)'); out.extend(f'  {t}' for t in st['P_sentences']); out.extend(f"      {q}-P: {rows(f'{q}-P', c[MEAN][f'{q}-P'])}" for q in ('Q1', 'Q2'))
+    add('Q3, one model against the switch (reported, 95 % intervals)'); out.extend(f'  {n}, {SAID[r]}: {t}: {show(c[MEAN][n][r])}{folds(c[MEAN][n][r])}{marks(c[MEAN][n][r])}' for n, q in st['Q3'].items() for r, t in q.items())
+    for key, every in c.items():
+        add(f'RATIOS, {key}'); out.extend(f'  {n:16s}{rows(n, q, marks)}' for n, q in every.items())
     add(f"WITHOUT THE FIVE CLASSES recorded near a training class ({res['flowers_without_the_five_classes']['cubes']} flower cubes), mean of four SNRs")
-    out.extend(f'  {n:16s}' + ' | '.join(f'{SAID[r]} {show(e)}' for r, e in q.items()) for n, q in res['flowers_without_the_five_classes']['comparisons'].items())
+    out.extend(f'  {n:16s}{rows(n, q)}' for n, q in res['flowers_without_the_five_classes']['comparisons'].items())
     add('CONTROL: 300 epochs over 100'); out.extend(f'  {n}: {show(e)}' for n, e in res['control'].items())
     add('NETWORKS OF ANOTHER DATASET, 30 dB'); out.extend(f'  {n}: ' + ', '.join(f'{k} {show(e)}' for k, e in q.items()) for n, q in res['other_datasets'].items())
     add('RIGHT PICKS'); out.extend(f'  {d}: ' + ', '.join(f"{q} " + ' '.join(f"{e['right']}/{e['n']}" for e in (x.values() if d in ('F', 'V') else [x])) for q, x in y.items()) for d, y in res['picks'].items())
@@ -592,6 +602,7 @@ def text(res):
         add('STORAGE, weights'); out.extend(f"  {who}: {m(e['total'])} ({m(e['image_networks'])} image networks, {m(e['cube_mean_parts'])} cube-mean parts)" for who, e in res['storage'].items())
     numbers = lambda p: ', '.join(f'{k} {v:.3f}' if isinstance(v, float) else f'{k} {v}' for k, v in p['numbers'].items())
     add('PREDICTIONS'); out.extend(f"  {p['number']}. {'holds' if p['holds'] else 'fails'}: {p['prediction']}. {numbers(p)}" for p in res['predictions'])
+    add('HOW THIS IS READ'); out.extend(f'  {t}' for t in READINGS)
     return out
 
 
