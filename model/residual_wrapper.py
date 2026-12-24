@@ -101,10 +101,11 @@ def batch_to_cond(mode, batch, sigma_d, device):
     if isinstance(batch, dict):
         if mode not in SENSOR_MODES:
             raise ValueError(f'dict (sensor) batches need a mode in {SENSOR_MODES}, got {mode!r}')
+        dom = {'dom': mv(batch['dom'])} if 'dom' in batch else {}          # a joint run: which dataset each cube is from (model/joint_wiener.py; no network reads it)
         if mode in ('uncond', 'uncond_tt') + W_MODES:
-            return mv(batch['x']), {'sensor': None}, None
+            return mv(batch['x']), {'sensor': None, **dom}, None
         s_post = mv(batch['s_post'])
-        return mv(batch['x']), {'sensor': None, 'x0_hat': mv(batch['x0_hat']), 's_post': s_post}, s_post
+        return mv(batch['x']), {'sensor': None, 'x0_hat': mv(batch['x0_hat']), 's_post': s_post, **dom}, s_post
     if mode in SENSOR_MODES:
         raise ValueError(f'mode {mode!r} needs dict (sensor) batches, got a {type(batch).__name__}')
     x, y_d, xh = batch

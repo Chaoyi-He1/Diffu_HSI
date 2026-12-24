@@ -389,10 +389,11 @@ class Factors:
         self.field = field; z = lambda: torch.zeros(field.nb, field.w.shape[1], device=field.mu.device, dtype=torch.float64)
         self.dy, self.dd, self.yy, self.n = z(), z(), z(), 0
 
-    def add(self, d, y):
-        f = self.field; u, v = (torch.einsum('kdc,bdk->bck', f.V[f.idx], f.dct(e)) for e in (d, y)); self.n += len(d)
+    def add(self, d, y, weight=None):
+        """weight [B]: the sums become weighted sums over the cubes, and error() the weighted mean."""
+        f = self.field; u, v = (torch.einsum('kdc,bdk->bck', f.V[f.idx], f.dct(e)) for e in (d, y)); self.n += len(d) if weight is None else float(weight.sum())
         for s, q in ((self.dy, u * v), (self.dd, u * u), (self.yy, v * v)):
-            s.index_add_(0, f.idx, q.sum(0).T)
+            s.index_add_(0, f.idx, (q if weight is None else q * weight[:, None, None]).sum(0).T)
 
     def alpha(self, top=1.5):
         return (self.dy / self.dd.clamp(min=1e-300)).clamp(0.0, top)
@@ -403,10 +404,11 @@ class Factors:
 
 
 @torch.no_grad()
-def calibrate(model, trainer, batches, levels):
+def calibrate(model, trainer, batches, levels, weighted=False):
     """(alpha [T, nb, r], rho [T, nb]) of a denoiser on held-out clean cubes, measured at the steps `levels`, interpolated in log s and constant outside them. No sensor is
     involved. alpha: the factors of its correction D - c to the Gaussian denoiser c. Far from the training scenes a network says too much: at high noise and in weak
-    directions the best factor is 0.1 to 0.5. rho: the error energy of the corrected denoiser per frequency bin over the field's own prediction trace(E_b)."""
+    directions the best factor is 0.1 to 0.5. rho: the error energy of the corrected denoiser per frequency bin over the field's own prediction trace(E_b).
+    weighted (the pooled field of several datasets, spec 2026-12-23): every cube counts by 1 / its own error energy |x - c|^2 at the level, so that no dataset outweighs the others."""
     f, acc = trainer.field, [Factors(trainer.field) for _ in levels]
     for j, x in enumerate(batches):
         x = x.double().to(trainer.device)
@@ -415,7 +417,7 @@ def calibrate(model, trainer, batches, levels):
             eps = torch.randn(x.shape, generator=g, dtype=torch.float64).to(x.device)
             t = torch.full((len(x),), step, device=x.device, dtype=torch.long); ab = trainer.alpha_bars[step]
             x_t = torch.sqrt(ab) * x + torch.sqrt(1.0 - ab) * eps; c = f.denoise(x_t / torch.sqrt(ab), trainer.s[t])
-            acc[i].add(trainer.denoise(model, x_t, t) - c, x - c)
+            acc[i].add(trainer.denoise(model, x_t, t) - c, x - c, 1.0 / ((x - c) ** 2).sum((1, 2, 3)) if weighted else None)
     lv = torch.as_tensor(levels, device=trainer.device); al = torch.stack([a.alpha() for a in acc])
     rho = torch.stack([a.error(b) for a, b in zip(acc, al)]) / (f.count[None] * f.error_eig(trainer.s[lv]).sum(2)).clamp(min=1e-300)
     return tuple(_between(trainer, lv, v) for v in (al, rho))

@@ -23,6 +23,9 @@ Phase 3c (spec 2026-12-17): --mode regress_fam --pixel_scenario stride_4_30 --s_
 Spec 2026-12-22, the opponents of B_W (data_loader/random_sensor.py): --mode regress_fam --augment_cubes turns the training cubes
   at random before they are measured; --random_sensor trains one regressor for many response matrices (spatial prior only).
   The monitoring set never changes.
+Phase 6 (spec 2026-12-23, one network for three datasets; data_loader/joint_sensor_sim.py, model/joint_wiener.py): --joint <joint json> takes the place of
+  --sensor_config, --prior, --file_lists and --symmetry with --mode uncond_w3 or regress_fam; --light_checkpoints keeps the optimizer's state in the newest
+  checkpoint only.
 Phase 2a (spec 2026-10-22, regressor-centred uncertainty diffusion; the centre cache from scripts/uq/build_xr_cache.py):
   half regressors: --mode regress ... --train_half 1|2 --split_json <split> (the split from scripts/uq/split_halves.py);
   --mode residual_reg --xr_cache <cache dir>: B around the cached regressor centre x_r, target (x - x_r) / sigma_r;
@@ -61,6 +64,7 @@ REPO = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, REPO)
 from data_loader.hfd_residual import HFDResidualData, limit_worker_threads, residual_collate_fn  # noqa: E402
 from data_loader.hfd_sensor_sim import HFDSensorSim  # noqa: E402
+from data_loader.joint_sensor_sim import JointSensorSim, load_joint  # noqa: E402
 from data_loader.random_sensor import SYMMETRIES  # noqa: E402
 from data_loader.scenarios import load_s_table  # noqa: E402
 from data_loader.sensor_config import check_prior_file, load_config, load_file_lists  # noqa: E402
@@ -68,6 +72,7 @@ from data_loader.sensor_model import DEVICES  # noqa: E402
 from data_loader.warmstart_paths import DATA_ROOT, PRIOR, RESULTS_ROOT, SPLIT_JSON, SUBSET, file_sha256, git_head  # noqa: E402,F401
 from data_loader.xr_cache import XRCachedData  # noqa: E402
 from model.diffusion_trainer import DiffusionTrainer  # noqa: E402
+from model.joint_wiener import joint_trainer  # noqa: E402
 from model.regression_trainer import RegressionTrainer  # noqa: E402
 from model.residual_wrapper import (MODES, ONE_CALL_MODES, SENSOR_MODES, XR_MODES, batch_to_cond,  # noqa: E402
                                     build_residual_model, target_for)
@@ -77,6 +82,15 @@ from scripts.uq.split_halves import read_split  # noqa: E402
 
 N_TIMESTEPS = 1000
 NO_DIST = SimpleNamespace(enabled=False, rank=0, world=1, local_rank=0)
+
+
+class UseJoint(argparse.Action):
+    """--joint J is --sensor_config J --prior J: the json names the config, prior, list and turns of every part, and its sha256 stands where theirs stood."""
+
+    def __call__(self, parser, args, value, option_string=None):
+        if (args.sensor_config, args.prior) != (parser.get_default('sensor_config'), parser.get_default('prior')):
+            parser.error('--joint takes the place of --sensor_config and --prior')
+        args.joint = args.sensor_config = args.prior = value
 
 
 def get_parser():
@@ -124,6 +138,11 @@ def get_parser():
                          '(data_loader/random_sensor.py; --mode regress_fam with a spatial prior only)')
     ap.add_argument('--sequential_only', action='store_true', default=argparse.SUPPRESS,
                     help='spec 2026-12-22, ruling 14: the snapshot half of the training and monitoring readings becomes sequential (--mode regress_fam only)')
+    ap.add_argument('--joint', action=UseJoint, default=argparse.SUPPRESS,
+                    help='Phase 6: train on the datasets of this json, every cube in its own world (--mode uncond_w3 or regress_fam); replaces '
+                         '--sensor_config, --prior, --file_lists and --symmetry')
+    ap.add_argument('--light_checkpoints', action='store_true', default=argparse.SUPPRESS,
+                    help="Phase 6: rewrite a checkpoint without the optimizer's state once a newer one is saved (single process only)")
     ap.add_argument('--snr_gamma', type=float, default=5.0, help='min-SNR-gamma loss weighting, <= 0 = off (ignored by --mode regress / varhead)')
     ap.add_argument('--val_every', type=int, default=5, help='loss-only validation on the non-gate validation files every N epochs (0 = never)')
     ap.add_argument('--save_every', type=int, default=10); ap.add_argument('--keep_last', type=int, default=2)
@@ -202,9 +221,19 @@ def training_options(args):
     return dict(on, symmetry=args.symmetry) if on.get('augment_cubes') and hasattr(args, 'symmetry') else on
 
 
+def part_args(args, p):
+    """The arguments of the run that would train on this part of --joint alone."""
+    a = argparse.Namespace(**{k: v for k, v in vars(args).items() if k != 'joint'})
+    a.sensor_config, a.prior, a.file_lists, a.symmetry = p['config'], p['prior'], p['file_lists'] or '', p['symmetry']
+    return a
+
+
 def make_datasets(args):
     """Sensor modes: HFDSensorSim train / val on --sensor_config (val keeps epoch 0: its family draws and noise are fixed,
     so the monitoring loss is comparable across epochs). Legacy modes: HFDResidualData, optionally a half and the XR cache."""
+    if getattr(args, 'joint', ''):                             # --limit_files counts per part
+        joint = load_joint(args.joint); pairs = [make_datasets(part_args(args, p)) for p in joint['parts']]
+        return tuple(JointSensorSim(joint, ds, whole=not args.limit_files) for ds in zip(*pairs))
     if getattr(args, 'mode', None) in SENSOR_MODES:            # getattr: the monitoring scripts' namespace has no mode
         cfg = load_config(args.sensor_config)
         check_train_device(args, cfg)
@@ -212,6 +241,10 @@ def make_datasets(args):
         train = HFDSensorSim(args.data_root, 'train', cfg, device=args.sensor_device, prior_path=args.prior, **kw, **training_options(args))
         val = HFDSensorSim(args.data_root, 'test', cfg, device=args.sensor_device, prior_path=args.prior, **kw,
                            **({'sequential_only': True} if getattr(args, 'sequential_only', False) else {}))
+        if args.mode in W_TRAINERS and train.post is not None and train.post._snap is None:
+            # an uncond_w network sees the cube, never its reading. Where the prior has no snapshot tables (Phase 6), every snapshot reading would
+            # decompose a 4096 x 4096 matrix for an estimate that nobody reads, so all readings are sequential there
+            train.sequential_only = val.sequential_only = True
         if getattr(args, 'file_lists', ''):      # Phase 3d: the lists name every training / monitoring file themselves
             check_prior_file(cfg, args.prior)
             lists, info = load_file_lists(args.file_lists, args.data_root, json.load(open(SUBSET))['files'])
@@ -280,6 +313,11 @@ def check_mode_args(args):
     if bool(pix) != bool(tab) or (pix and args.mode != 'regress_fam'):
         raise ValueError(f'--pixel_scenario and --s_table go together and need --mode regress_fam '
                          f'(got mode={args.mode!r}, pixel_scenario={pix!r}, s_table={tab!r})')
+    joint = getattr(args, 'joint', '')
+    if joint and (args.mode not in ('uncond_w3', 'regress_fam') or (args.sensor_config, args.prior) != (joint, joint) or getattr(args, 'file_lists', '')
+                  or hasattr(args, 'symmetry') or pix or getattr(args, 'random_sensor', False)):
+        raise ValueError(f'--joint needs --mode uncond_w3 or regress_fam (got {args.mode!r}) and takes the place of --sensor_config, --prior, --file_lists and '
+                         f'--symmetry; it does not go with --pixel_scenario or --random_sensor')
     if getattr(args, 'file_lists', '') and (args.mode not in SENSOR_MODES or pix):
         raise ValueError(f'--file_lists needs a sensor mode without --pixel_scenario (got mode={args.mode!r}, pixel_scenario={pix!r})')
     on = training_options(args)
@@ -311,6 +349,8 @@ def make_trainer(args, device):
         return RegressionTrainer(device=device, loss_type=args.loss_type, n_timesteps=N_TIMESTEPS)
     if args.mode in ('varhead', 'varhead_fam'):
         return VarheadTrainer(device=device, n_timesteps=N_TIMESTEPS)
+    if getattr(args, 'joint', '') and args.mode in W_TRAINERS:
+        return joint_trainer(load_joint(args.joint)['parts'], device, DiffusionTrainer(device=device, n_timesteps=N_TIMESTEPS).alpha_bars)
     if args.mode in W_TRAINERS:                                       # spec 2026-12-22: the prior file is the Gaussian field
         return W_TRAINERS[args.mode](load_field(args.prior, device, first=True), device, DiffusionTrainer(device=device, n_timesteps=N_TIMESTEPS).alpha_bars, symmetry=getattr(args, 'symmetry', 'square'))
     return DiffusionTrainer(device=device, n_timesteps=N_TIMESTEPS, loss_type=args.loss_type,
@@ -454,6 +494,8 @@ def check_resume_scenario(ck, train_ds, path='<checkpoint>'):
 def restore_training_state(ck, model, optimizer, scheduler, dist_ctx):
     """Model weights are loaded by the caller (before any FSDP wrap). Restores optimizer + scheduler exactly
     (no cosine restart) and returns (start_epoch, elapsed_hours)."""
+    if 'optimizer_state_dict' not in ck:
+        raise ValueError(f"the checkpoint of epoch {ck['epoch']} holds no optimizer state (--light_checkpoints): only a run's newest one can be resumed")
     osd = ck['optimizer_state_dict']
     if dist_ctx.enabled:
         osd = FSDP.optim_state_dict_to_load(model, optimizer, osd)
@@ -473,6 +515,21 @@ def prune_checkpoints(run_dir, keep_last=2, keep_epochs=()):
     for e, f in cks:
         if e not in keep:
             os.remove(os.path.join(run_dir, f))
+
+
+def lighten_checkpoints(run_dir):
+    """Rewrite the checkpoints before the newest one without the optimizer's state (two thirds of a file), newest first, down to one that has none: also those that a run
+    killed between saving and lightening left behind. Atomic: a reader finds the whole file or the light one."""
+    epochs = sorted(int(m.group(1)) for f in os.listdir(run_dir) for m in [re.fullmatch(r'checkpoint_epoch_(\d+)\.pth', f)] if m)
+    for e in epochs[-2::-1]:
+        path = os.path.join(run_dir, f'checkpoint_epoch_{e}.pth'); ck = load_checkpoint(path)
+        if ck.pop('optimizer_state_dict', None) is None:
+            break
+        try:
+            torch.save(ck, path + '.tmp'); os.replace(path + '.tmp', path)
+        finally:
+            if os.path.exists(path + '.tmp'):
+                os.remove(path + '.tmp')
 
 
 def should_save(epoch1, args):
@@ -582,30 +639,37 @@ def train_one_epoch(model, trainer, loader, optimizer, args, device, dist_ctx, m
 @torch.no_grad()
 def validate(model, trainer, loader, args, device, dist_ctx, mode, sigma_d):
     """Loss-only (the training objective) with a fixed RNG so epochs are comparable; scripts/uq/select_epoch.py selects the
-    checkpoint on it (finite values only)."""
+    checkpoint on it (finite values only). A joint run also gets the loss of every part (val_loss_F ...)."""
     model.eval()
     use_bf16 = not args.no_bf16 and device.type == 'cuda'
-    tot, n = 0.0, 0
+    tot, n, by_part = 0.0, 0, {}
     devices = [device.index if device.index is not None else torch.cuda.current_device()] if device.type == 'cuda' else []
     with torch.random.fork_rng(devices=devices):            # fork_rng takes CUDA device indices
         torch.manual_seed(args.seed + 12345)
         if device.type == 'cuda':
             torch.cuda.manual_seed_all(args.seed + 12345)
         for batch in loader:
-            x, cond, scale = batch_to_cond(mode, batch, sigma_d, device)
+            x, cond, scale = batch_to_cond(mode, batch, sigma_d, device); target = target_for(mode, x, cond.get('x0_hat'), scale)
             with torch.autocast('cuda', dtype=torch.bfloat16, enabled=use_bf16):
-                loss, _ = trainer.get_loss(model, target_for(mode, x, cond.get('x0_hat'), scale), cond, loss_in_fp32=True)
+                loss, info = trainer.get_loss(model, target, cond, loss_in_fp32=True)
             tot += loss.item() * x.shape[0]; n += x.shape[0]
+            if 'dom' in cond:
+                e = info['pred'].float() - target.float() if 'pred' in info else None          # the regressor's trainer returns its output, B_S's the loss per cube
+                per = info['per_sample'] if e is None else (e.abs() if trainer.loss_type == 'l1' else e ** 2).flatten(1).mean(1)
+                for j, v in zip(cond['dom'].tolist(), per.tolist()):
+                    by_part.setdefault(loader.dataset.joint['parts'][j]['set'], []).append(v)
     agg = torch.tensor([tot, float(n)], device=device)
     if dist_ctx.enabled:
         dist.all_reduce(agg, op=dist.ReduceOp.SUM)
     model.train()
-    return dict(val_loss=(agg[0] / max(agg[1], 1)).item(), val_n=int(agg[1].item()))
+    return dict(val_loss=(agg[0] / max(agg[1], 1)).item(), val_n=int(agg[1].item()), **{f'val_loss_{k}': float(np.mean(v)) for k, v in by_part.items()})
 
 
 # ----------------------------------------------------------------------------- entry points
 def build_everything(args, dist_ctx, device):
     check_mode_args(args)
+    if dist_ctx.enabled and (getattr(args, 'joint', '') or getattr(args, 'light_checkpoints', False)):
+        raise ValueError('--joint and --light_checkpoints are for one process, not for torchrun')
     train_ds, val_ds = make_datasets(args)
     model = build_residual_model(args.mode, args.base_channels)
     n_params = sum(p.numel() for p in model.parameters())           # counted before the wrap (sharding hides it after)
@@ -676,6 +740,8 @@ def run_epochs(args, parts, dist_ctx, device):
             save_checkpoint(model, optimizer, scheduler, epoch, rec['loss'], meta, os.path.join(args.save_dir, f'checkpoint_epoch_{epoch1}.pth'), hours, dist_ctx)
             if dist_ctx.rank == 0:
                 prune_checkpoints(args.save_dir, args.keep_last, list(args.keep_epochs) + [epoch1])
+                if getattr(args, 'light_checkpoints', False):
+                    lighten_checkpoints(args.save_dir)
         if dist_ctx.rank == 0:
             os.makedirs(args.save_dir, exist_ok=True)
             with open(os.path.join(args.save_dir, 'train_log.jsonl'), 'a') as f:

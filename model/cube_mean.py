@@ -14,9 +14,16 @@ training items is drawn from the field itself, for which it is exact, and every 
 import torch
 from torch import nn
 
+from data_loader.random_sensor import SYMMETRIES
 from model.wiener_diffusion import _v
 
 FAR, DROP = 0.3, 0.2
+
+
+def check_datasets(c, turns):
+    """The training cubes of a fit: one tensor, or a list of them with as many symmetries."""
+    if (turns is None) != torch.is_tensor(c) or (turns is not None and (len(turns) != len(c) or set(turns) - set(SYMMETRIES))):
+        raise ValueError(f'training cubes of several datasets need a list of tensors and as many of the symmetries {SYMMETRIES}')
 
 
 class CubeMean:
@@ -57,14 +64,27 @@ class CubeMean:
         return g * z0, torch.sqrt(s[:, None] ** 2 * g)
 
     # ------------------------------------------------------------------------- training
-    def turned(self, c, gen=None):
-        """Coefficients of randomly turned cubes: 'square', flips along H and W and the transpose; 'mirror', the flip along W."""
+    def turned(self, c, gen=None, square=None):
+        """Coefficients of randomly turned cubes: 'square', flips along H and W and the transpose; 'mirror', the flip along W. square [B] (bool): each cube's own rule instead."""
         k = torch.randint(0, 2, (len(c), 3), device=c.device, generator=gen).bool()
-        if self.symmetry == 'mirror':
+        if square is not None:
+            k[:, [0, 2]] &= square[:, None]
+        elif self.symmetry == 'mirror':
             k[:, [0, 2]] = False
         f = torch.where(k[:, None, :2], self.sign[None], torch.ones_like(self.sign[None])).prod(2)
         c = c * f[:, :, None].to(c)
         return torch.where(k[:, 2, None, None], c[:, self.swap], c)
+
+    def items(self, c, turns, n, step, gen):
+        """n turned training cubes of one step. c: the coefficients [N, n, r] of one dataset, uniform draws. With `turns` (one part for several datasets, spec 2026-12-23, version P) c is a
+        list with the coefficients of each dataset and turns their symmetries: every dataset gives the same number of cubes, to one cube per step and exactly over len(c) steps, turned by
+        its own rule."""
+        draw = lambda q, m: q[torch.randint(0, len(q), (m,), device=q.device, generator=gen)]
+        if turns is None:
+            return self.turned(draw(c, n), gen)
+        dev = c[0].device; share = [(n + (step + d) % len(c)) // len(c) for d in range(len(c))]
+        square = torch.tensor([t == 'square' for t in turns], device=dev).repeat_interleave(torch.tensor(share, device=dev))
+        return self.turned(torch.cat([draw(q, m) for q, m in zip(c, share)]), gen, square)
 
     def losses(self, net, c, s, eps):
         """(loss, loss of the Gaussian field) for the clean coefficients c [B, n, r]."""
@@ -72,30 +92,34 @@ class CubeMean:
         t = ((c[:, 0] - g) / e.clamp(min=1e-300))[:, self.live]
         return ((t - self._forward(net, z, s)[:, self.live]) ** 2).mean(), (t ** 2).mean()
 
-    def fit(self, c, monitor, s_range, seed, steps=8000, batch=1024, lr=1e-3, every=250, far=FAR, log=print):
+    def fit(self, c, monitor, s_range, seed, steps=8000, batch=1024, lr=1e-3, every=250, far=FAR, log=print, turns=None):
         """Train every network on the coefficients c [N, n, r], a share `far` of the items being draws of the field; keep the step with the lowest loss on `monitor` (no field draws). Returns the kept losses over the
-        field's."""
-        dev = c.device; sd = torch.sqrt(self.w); lo, hi = (float(torch.log(torch.as_tensor(v))) for v in s_range); out = []
+        field's. Several datasets (c a list with `turns`, see items; monitor a list): the kept step has the lowest mean of the datasets' (loss / the field's loss), and for every network the list of
+        these ratios is returned."""
+        check_datasets(c, turns)
+        dev = self.w.device; sd = torch.sqrt(self.w); lo, hi = (float(torch.log(torch.as_tensor(v))) for v in s_range); out = []
         level = lambda n, g: torch.exp(lo + (hi - lo) * torch.rand(n, device=dev, dtype=torch.float64, generator=g))
-        gv = torch.Generator(device=dev).manual_seed(0); mc = monitor.repeat(16, 1, 1); ms = level(len(mc), gv); me = torch.randn(mc.shape, device=dev, dtype=torch.float64, generator=gv)
+        gv = torch.Generator(device=dev).manual_seed(0); several = isinstance(monitor, (list, tuple)); fixed = []
+        for m in monitor if several else [monitor]:
+            mc = m.repeat(16, 1, 1); fixed.append((mc, level(len(mc), gv), torch.randn(mc.shape, device=dev, dtype=torch.float64, generator=gv)))
         for k, net in enumerate(self.nets):
             g = torch.Generator(device=dev).manual_seed(1000 * int(seed) + k); torch.manual_seed(1000 * int(seed) + k)
             net.load_state_dict(self._net(net[0].in_features, net[-1].out_features).state_dict())
-            opt = torch.optim.AdamW(net.parameters(), lr, weight_decay=1e-2); sch = torch.optim.lr_scheduler.CosineAnnealingLR(opt, steps); best = (float('inf'), None, 0)
+            opt = torch.optim.AdamW(net.parameters(), lr, weight_decay=1e-2); sch = torch.optim.lr_scheduler.CosineAnnealingLR(opt, steps); best = (float('inf'), None, 0, None)
             for i in range(steps + 1):
                 if i % every == 0:
                     net.eval()
                     with torch.no_grad():
-                        a, b = self.losses(net, mc, ms, me)
+                        ratio = [float(a / b) for a, b in (self.losses(net, *m) for m in fixed)]
                     net.train()
-                    if float(a / b) < best[0]:
-                        best = (float(a / b), {q: v.detach().clone() for q, v in net.state_dict().items()}, i)
-                x = self.turned(c[torch.randint(0, len(c), (batch,), device=dev, generator=g)], g)
+                    if sum(ratio) / len(ratio) < best[0]:
+                        best = (sum(ratio) / len(ratio), {q: v.detach().clone() for q, v in net.state_dict().items()}, i, ratio)
+                x = self.items(c, turns, batch, i, g)
                 if far:
                     x = torch.where(torch.rand((batch, 1, 1), device=dev, generator=g) < far, sd * torch.randn(x.shape, device=dev, dtype=torch.float64, generator=g), x)
                 loss, _ = self.losses(net, x, level(batch, g), torch.randn(x.shape, device=dev, dtype=torch.float64, generator=g))
                 opt.zero_grad(set_to_none=True); loss.backward(); opt.step(); sch.step()
-            net.load_state_dict(best[1]); net.eval(); out.append(best[0]); log(f'cube-mean network {k}: monitoring loss {best[0]:.3f} of the Gaussian field at step {best[2]}')
+            net.load_state_dict(best[1]); net.eval(); out.append(best[3] if several else best[0]); log(f'cube-mean network {k}: monitoring loss {best[0]:.3f} of the Gaussian field at step {best[2]}')
         return out
 
     # ------------------------------------------------------------------------- use

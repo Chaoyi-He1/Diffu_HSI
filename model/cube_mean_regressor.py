@@ -27,7 +27,7 @@ from collections import namedtuple
 
 import torch
 
-from model.cube_mean import DROP, FAR, CubeMean  # noqa: F401
+from model.cube_mean import DROP, FAR, CubeMean, check_datasets  # noqa: F401
 
 Sensors = namedtuple('Sensors', 'T lam Q')       # per sensor and low bin: t's gain [m, l, r, r], lam [m, l, r], Q [m, l, r, r]
 
@@ -84,33 +84,36 @@ class CubeMeanRegressor(CubeMean):
         trace = torch.einsum('r,brk,bk->b', self.w[0], Q ** 2, p)
         return (((e - self.correction(net, a, p, Q)) ** 2).sum(1) / trace).mean(), ((e ** 2).sum(1) / trace).mean()
 
-    def fit(self, c, monitor, operators, monitor_operators, config, seed, steps=8000, batch=1024, lr=1e-3, every=250, far=FAR, log=print):
+    def fit(self, c, monitor, operators, monitor_operators, config, seed, steps=8000, batch=1024, lr=1e-3, every=250, far=FAR, log=print,
+            turns=None):
         """Train every network on the coefficients c [N, n, r]: random turns, every item with its own sensor (one of `operators`), noise level and noise;
         a share `far` of the items are draws of the field. The step with the lowest loss on `monitor` (16 fixed readings per cube by `monitor_operators`, no
-        field draws) is kept. Returns the kept losses over W's."""
-        dev = c.device; S, Sm = self.sensors(operators), self.sensors(monitor_operators); out, sd = [], torch.sqrt(self.w)
+        field draws) is kept. Returns the kept losses over W's. Several datasets (c a list with `turns`, monitor a list): as in CubeMean.fit."""
+        check_datasets(c, turns)
+        dev = self.w.device; S, Sm = self.sensors(operators), self.sensors(monitor_operators); out, sd = [], torch.sqrt(self.w)
         n = lambda x, g: torch.randn(x.shape, device=dev, dtype=torch.float64, generator=g)
         pick = lambda m, k, g: torch.randint(0, m, (k,), device=dev, generator=g)
-        gv = torch.Generator(device=dev).manual_seed(0); mc = monitor.repeat(16, 1, 1)
-        fixed = (pick(len(Sm.T), len(mc), gv), mc, draw_sigma(config, len(mc), gv, dev), n(mc, gv))
+        gv = torch.Generator(device=dev).manual_seed(0); several = isinstance(monitor, (list, tuple)); fixed = []
+        for m in monitor if several else [monitor]:
+            mc = m.repeat(16, 1, 1); fixed.append((pick(len(Sm.T), len(mc), gv), mc, draw_sigma(config, len(mc), gv, dev), n(mc, gv)))
         for k, net in enumerate(self.nets):
             g = torch.Generator(device=dev).manual_seed(1000 * int(seed) + k); torch.manual_seed(1000 * int(seed) + k)
             net.load_state_dict(self._net(net[0].in_features, net[-1].out_features).state_dict())
             opt = torch.optim.AdamW(net.parameters(), lr, weight_decay=1e-2); sch = torch.optim.lr_scheduler.CosineAnnealingLR(opt, steps)
-            best = (float('inf'), None, 0)
+            best = (float('inf'), None, 0, None)
             for j in range(steps + 1):
                 if j % every == 0:
                     net.eval()
                     with torch.no_grad():
-                        a, b = self.losses(net, Sm, *fixed)
+                        ratio = [float(a / b) for a, b in (self.losses(net, Sm, *m) for m in fixed)]
                     net.train()
-                    if float(a / b) < best[0]:
-                        best = (float(a / b), {q: v.detach().clone() for q, v in net.state_dict().items()}, j)
-                x = self.turned(c[pick(len(c), batch, g)], g)
+                    if sum(ratio) / len(ratio) < best[0]:
+                        best = (sum(ratio) / len(ratio), {q: v.detach().clone() for q, v in net.state_dict().items()}, j, ratio)
+                x = self.items(c, turns, batch, j, g)
                 x = torch.where(torch.rand((batch, 1, 1), device=dev, generator=g) < far, sd * n(x, g), x)
                 loss, _ = self.losses(net, S, pick(len(S.T), batch, g), x, draw_sigma(config, batch, g, dev), n(x, g))
                 opt.zero_grad(set_to_none=True); loss.backward(); opt.step(); sch.step()
-            net.load_state_dict(best[1]); net.eval(); out.append(best[0])
+            net.load_state_dict(best[1]); net.eval(); out.append(best[3] if several else best[0])
             log(f"cube-mean regressor {k}: monitoring loss {best[0]:.3f} of W's at step {best[2]}")
         return out
 

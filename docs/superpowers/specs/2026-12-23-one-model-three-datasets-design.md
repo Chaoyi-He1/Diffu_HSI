@@ -164,4 +164,23 @@ A correction to the Phase 4 spec follows from this: it says that no oral test pa
 
 ## 11. Rulings
 
-None yet.
+All of the following were written before an oral patch of the new build or a new test cube was drawn, unless a ruling says otherwise.
+
+**Ruling 1 (2026-12-24), the oral patches kept out of the test draw.** Two changes to section 4. (a) The list has 5,121 names, not 1,135. The tests of the new code scored more patches of the trial build (W's error, mixture evidence, monitoring losses, 3,683 names in all); every other monitoring and calibration patch of the trial build was added, so that no test has to be
+traced by hand. (b) Pixel overlap is computed from the true size of every image. 49 of the 154 images are not 512 x 512; the review had assumed that all are, and up to 5 of 50 patches per fold that it called new share a pixel with a scored one. All three folds can still be drawn: 50 patches each, from 36, 42 and 42 images, every test person present.
+
+**Ruling 2 (2026-12-24), how the trainings are run.** No change to what a network learns from.
+- B_W on the oral and pooled fields draws sequential readings only. These fields have no tables for snapshot readings, without which one such item takes a minute. B_W never sees a reading: its cubes, noise levels and noise are the same, bit for bit.
+- The 300-epoch control saves every third epoch (100 checkpoints to choose from, as every run) and is therefore checked at epoch 21 instead of 20.
+- No run has a time limit; the 12 oral specialists start when every joint run has been checked at epoch 20.
+
+**Ruling 3 (2026-12-24), how the report reads what section 6 leaves open.**
+- "Depends on the dataset" is decided first, whatever the mean says. If the mean is significant and one dataset has its interval on the other side of 1, the statement is not made.
+- If Q1 is established and its interval also lies inside 0.97-1.03, the 3 % sentence is added; prediction 3 then counts as failed.
+- "By about the lead it also has with separate models" is followed by the measured B_1 / D_1, with "not established" if its interval includes 1.
+- The rows of flowers and HSI-Drive alone take the variance of the joint runs from the six runs of S that score the same cubes (s^2/6, 5 df), for P from its three (s^2/3, 2 df). For P's oral row the variances per run are compared and the larger one is divided by P's three runs.
+- A cube of flowers or HSI-Drive is picked once per fold; the switch is the mean over the three picks.
+- The control has one run per side; its interval also holds the variance between the five specialists for both sides.
+- "Worse" in prediction 5 means an interval above 1, "by at least 5 %" an estimate of at least 1.05.
+- The interval from the three fold means alone leaves out what the folds share (the test cubes and specialists of flowers and HSI-Drive). For the mean over the datasets it covers about 91 % instead of 95 %, and the report says so.
+- If persons of one fold share an effect, not only the oral interval is too narrow (section 8) but also that of the mean: at 2 % its coverage is 89-92 %. This is stated with the results.
