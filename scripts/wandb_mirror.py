@@ -47,6 +47,7 @@ def events(run_dir, log=None):
             out.setdefault((e - 1) * n + s + 1, {}).update({'train/loss': float(m[4]), 'train/lr': float(m[5]), 'epoch': e - 1 + s / n})
     for r in recs:
         row = {v: r[k] for k, v in EPOCH_KEYS.items() if r.get(k) is not None}
+        row.update({f'epoch/{k}': v for k, v in r.items() if k.startswith('val_loss_') and v is not None})     # a joint run: every dataset's own
         vals = [q['val_loss'] for q in recs if q['epoch'] <= r['epoch'] and q.get('val_loss') is not None]
         if vals:
             row['epoch/best_val_loss'] = min(vals)
@@ -55,13 +56,13 @@ def events(run_dir, log=None):
 
 
 def config_of(run_dir):
-    """The run's hyperparameters, without anything that names a path, host or account; domain = the file list's name."""
+    """The run's hyperparameters, without anything that names a path, host or account; data = the name of the file list or of the joint training."""
     with open(os.path.join(run_dir, 'args.json')) as f:
         a = json.load(f)
     a = a.get('args', a)
     cfg = {k: a[k] for k in CONFIG_KEYS if k in a and a[k] not in ('', None)}
     lists = os.path.basename(a.get('file_lists') or '')
-    cfg['data'] = re.sub(r'^lists_|\.json$', '', lists) if lists else 'flower'
+    cfg['data'] = re.sub(r'^lists_|\.json$', '', lists or os.path.basename(a.get('joint') or '')) or 'flower'
     return cfg
 
 

@@ -131,10 +131,12 @@ def blocked(todo, dead):
         out += new; dead |= {j['out'] for j in new}
 
 
-def run_queue(todo, gpus, log_dir, poll=60, per_gpu=1):
+def run_queue(todo, gpus, log_dir, poll=60, per_gpu=1, alone=False):
     """Run the jobs whose output does not exist yet; returns the names of the failed ones. A failed training (train=True) is started
     once more (it resumes from its last checkpoint); its pid file keeps a restarted queue from starting it while it is alive. per_gpu: how many of its own jobs share a GPU; one with
-    a process of anybody else gets no new job. A training of its list that an earlier queue started and that is still alive counts as its own."""
+    a process of anybody else gets no new job. A training of its list that an earlier queue started and that is still alive counts as its own.
+    Jobs with small=True may take one place more than per_gpu, and are started once more when they fail without having written anything. alone: nothing is waited for that no
+    job of the list can make (the queues of Phase 3 wait on purpose for each other's trainings)."""
     os.makedirs(log_dir, exist_ok=True)
     env = dict(os.environ, OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1', NUMEXPR_NUM_THREADS='1')
     running, failed, dead, todo = [], [], set(), [j for j in todo if not os.path.exists(j['out'])]
@@ -145,7 +147,7 @@ def run_queue(todo, gpus, log_dir, poll=60, per_gpu=1):
                 running.remove(j)
                 ok = j['proc'].returncode == 0 and os.path.exists(j['out'])
                 say(f"{'finished' if ok else 'FAILED'} {j['name']} (exit {j['proc'].returncode})")
-                if not ok and j.get('train') and j['tries'] < 2:
+                if not ok and (j.get('train') or j.get('small') and not os.path.exists(j['out'])) and j['tries'] < 2:
                     todo.insert(0, j); say(f"{j['name']} will be started once more")
                 elif not ok:
                     failed.append(j['name']); dead.add(j['out'])
@@ -162,7 +164,7 @@ def run_queue(todo, gpus, log_dir, poll=60, per_gpu=1):
             if j.get('gpu', True):
                 before = {pid_of(q) for q in todo if q.get('train')} - {None}; mine = before | {r['proc'].pid for r in running}
                 load = {x: len((pids_on(x) or set()) & before) + sum(r['g'] == x for r in running) for x in gpus}
-                g = next((x for x in sorted(gpus, key=load.get) if load[x] < per_gpu and free(x, mine)), None)
+                g = next((x for x in sorted(gpus, key=load.get) if load[x] < per_gpu + bool(j.get('small')) and free(x, mine)), None)
                 if g is None:
                     continue
             cmd = [sys.executable] + j['cmd'](g) + ([] if g is None else ['--device', f'cuda:{g}'])
@@ -178,6 +180,8 @@ def run_queue(todo, gpus, log_dir, poll=60, per_gpu=1):
             break                                # what is left waits for a failed job
         if not running and todo and len(blocked(todo, dead)) == len(todo):
             break                                # the same when the failed job was one of this queue's own trainings
+        if alone and not running and todo and not any(all(map(os.path.exists, j['needs'])) or (j.get('train') and pid_of(j) is not None) for j in todo):
+            break
         time.sleep(poll)
     say(f"queue ended; failed: {failed or 'none'}; not run: {[j['name'] for j in todo] or 'none'}")
     return failed

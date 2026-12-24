@@ -6,6 +6,9 @@
   --stage main    34 trainings: the 18 joint ones and the 4 controls with 300 epochs start at once (22 on five GPUs: --per_gpu 5), the 12 oral specialists when every joint run
                   has had its check at epoch 20. Beside them the cube-mean parts, that check for every run (p6_select_epoch.py --check_epoch) and the choice of its epoch.
 
+Each GPU holds up to --per_gpu trainings and one of the small jobs besides, so that a check comes soon after its checkpoint also when few GPUs are free. The queue can be
+stopped and started again at any time: trainings go on without it and are recognised.
+
 The control saves every third epoch, so that it has as many checkpoints to choose from as the others; its check is at epoch 21. No calibration or test cube is read. Freeze,
 evaluation and report are started by hand. Run it from a frozen export:
 
@@ -98,10 +101,10 @@ def main_jobs():
         needs = world_files(g.where) if g.version in '1L' else [D6.joint_file(g.version, int(g.where[1:])), *FRESH_TESTS]
         trainings[g], check = train_jobs(run, command(g), needs + (joint_checks if g.version == '1' else []), like(g), g.kind, FREE[g.version])
         parts = [D6.part_file('D', w, D6.part_seed(g, w)) for w in D6.worlds_of(g)] if g.kind == 'D' else []      # the regressor's epoch belongs to it and its part
-        checks.append(dict(name=f'check_{run}', needs=[os.path.join(Q.run(run), f'checkpoint_epoch_{check_at(g)}.pth'), *parts], out=check_file(g),
+        checks.append(dict(name=f'check_{run}', small=True, needs=[os.path.join(Q.run(run), f'checkpoint_epoch_{check_at(g)}.pth'), *parts], out=check_file(g),
                            cmd=lambda x, c=[*sel, '--check_epoch', str(check_at(g))]: c))
-        after += [check, dict(name=f'epoch_{run}', needs=[done(run), check['out'], *parts], out=epoch_file(g), cmd=lambda x, c=sel: c)]
-    cube_mean = [dict(name='part_' + os.path.basename(D6.part_file(k, w, s))[:-3], needs=world_files(w), out=D6.part_file(k, w, s),
+        after += [check, dict(name=f'epoch_{run}', small=True, needs=[done(run), check['out'], *parts], out=epoch_file(g), cmd=lambda x, c=sel: c)]
+    cube_mean = [dict(name='part_' + os.path.basename(D6.part_file(k, w, s))[:-3], small=True, needs=world_files(w), out=D6.part_file(k, w, s),
                       cmd=lambda x, c=['scripts/sensor/p6_parts.py', '--kind', k, '--world', w, '--seed', str(s)]: c) for k, w, s in D6.parts()]
     return [trainings[g] for g in long] + checks + after + cube_mean + [trainings[g] for g in short]
 
@@ -129,7 +132,7 @@ def main(argv=None):
     if missing:
         raise SystemExit('nothing is started, these inputs do not exist:\n  ' + '\n  '.join(missing))
     refuse_other_arguments(J)
-    return Q.run_queue(J, a.gpus, a.log_dir, a.poll, a.per_gpu)
+    return Q.run_queue(J, a.gpus, a.log_dir, a.poll, a.per_gpu, alone=True)
 
 
 if __name__ == '__main__':

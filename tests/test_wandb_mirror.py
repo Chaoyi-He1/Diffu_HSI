@@ -76,3 +76,10 @@ def test_finished_dead_and_not_yet_started_runs(tmp_path):
     w = FakeWandb(); WM.main(_args(tmp_path), wandb=w); assert w.run.code == 1
     w = FakeWandb(); args = _args(tmp_path); args[1] = 'later'
     WM.main(args, wandb=w); assert w.kw is None
+
+
+def test_a_joint_run_shows_its_name_and_the_loss_of_every_dataset(tmp_path):
+    (tmp_path / 'args.json').write_text(json.dumps(dict(args=dict(mode='uncond_w3', seed=42, joint='/secret/joint_S_f0.json', sensor_config='/secret/joint_S_f0.json'))))
+    (tmp_path / 'train_log.jsonl').write_text(json.dumps(dict(epoch=1, steps=10, loss=1.0, val_loss=0.5, val_loss_F=0.4, val_loss_O0=0.6)) + '\n')
+    assert WM.config_of(str(tmp_path)) == dict(mode='uncond_w3', seed=42, data='joint_S_f0')
+    row = dict(WM.events(str(tmp_path)))[10]; assert (row['epoch/val_loss'], row['epoch/val_loss_F'], row['epoch/val_loss_O0']) == (0.5, 0.4, 0.6)

@@ -184,3 +184,24 @@ traced by hand. (b) Pixel overlap is computed from the true size of every image.
 - "Worse" in prediction 5 means an interval above 1, "by at least 5 %" an estimate of at least 1.05.
 - The interval from the three fold means alone leaves out what the folds share (the test cubes and specialists of flowers and HSI-Drive). For the mean over the datasets it covers about 91 % instead of 95 %, and the report says so.
 - If persons of one fold share an effect, not only the oral interval is too narrow (section 8) but also that of the mean: at 2 % its coverage is 89-92 %. This is stated with the results.
+
+The rulings below were written on 2026-12-24 after the oral patches, the test lists and the fields had been made and an independent review had read the code and the lists, before the first of the 34 trainings started and before any network was scored.
+
+**Ruling 4, the floor of D_P is 0.4 %.** The pilot of section 3 (fold 0, 5 epochs, 64 monitoring cubes per dataset): geometric mean RMSE 0.9751 % of the range with either floor, 0.4 % ahead by 0.001 %. The rule takes the lower one; in truth it makes no difference (1 % is better on flowers at 20 dB and on oral patches, 0.4 % on HSI-Drive and at 60 dB).
+
+**Ruling 5, what is not literally true of the oral test patches.** Nothing is drawn again; no number of B against D depends on it.
+- The folds are crossed over persons. 120 of the 150 test patches are training (118) or monitoring (4) patches of another fold and are read there before the freeze, so "frozen before the first test cube is read" holds fold by fold. No field, mixture, network, cube-mean part, factor or epoch of a fold uses a patch of that fold's test persons. One decision crosses the folds: the floor
+  of D_P (ruling 4), taken on the two monitoring persons of fold 0, who supply 10 test patches of fold 1 and 12 of fold 2; none of these shares a pixel with the cubes used.
+- The list of excluded patches misses 387 training patches of the trial build on which one of the spec's reviews had measured W's error and the mixture evidence. None is a test patch, but 20 test patches (10 in fold 1, 10 in fold 2) share a pixel with one.
+- One person has a second pair of nearly identical images (0.1 % of the range apart). They never cross a split. 102 positions of this scene are twice in fold 0's training list, and two test patches of fold 1 have their twin on the list of excluded ones.
+
+**Ruling 6, sentences of section 6 that could claim more than the numbers.** Found by planting effects into synthetic records; no estimate, interval or test changes. Both methods are treated alike.
+- Under Q1 and Q2 the three rows per dataset are printed for every outcome, and the sentences say "on the mean over the three datasets". An effect of a single dataset can otherwise read as a general one, and opposite effects as none.
+- "By about the lead it also has with separate models" is written only if B_1 / D_1 is established in the direction of Q2. Otherwise: "whether it also has this lead with separate models, or owes it to the joint training, is not established". The second half becomes "no effect of the number of datasets was established on the mean over the three datasets".
+- Q2-P: "this is the cost of both together" is dropped, because Q2-P does not compare with separate models. Instead B_1 / D_1 stands behind it.
+- The remark that nobody has to accept the handicap of version P is written in both directions, with "no difference was established on the mean".
+- Q3: "worse, by more than 5 %" if the lower bound is above 1.05.
+- If a statement "depends on the dataset", its mean is left out everywhere in the text. The interval of the three folds alone stands at every main, oral and mean line, and the notes on its coverage (ruling 3) are printed.
+- The regressor's runs all see the same noise and turns, those of B_W do not (Phase 5, ruling 14). If this hid as much variation as a run of B_W shows in all, the intervals of Q1 and Q2 would be wider by about 0.01 percentage points (0.04 with twice as much). Stated, not corrected.
+
+**Ruling 7, the queue.** Checks, cube-mean parts and epoch choices get one place per GPU besides the trainings, so that "does it learn" is answered soon after epoch 20 also when few GPUs are free. Only GPUs 2-6 on which nobody else runs get new jobs, so the trainings can take longer than the 35 h of section 9.

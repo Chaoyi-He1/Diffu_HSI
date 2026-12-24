@@ -411,6 +411,30 @@ def test_the_22_long_trainings_start_together_and_never_on_a_forbidden_gpu(tmp_p
                 open(self.out, 'w').close(); live.pop(self.pid); self.returncode = 0
             return self.returncode
     monkeypatch.setattr(Q.subprocess, 'Popen', Proc); monkeypatch.setattr(Q.subprocess, 'run', lambda cmd, **k: SimpleNamespace(returncode=0, stdout='\n'.join(str(p) for p, g in live.items() if g == int(cmd[-1].split('=')[1]))))
-    assert Q.run_queue(jobs, list(PQ.GPUS), str(tmp_path / 'log'), poll=0, per_gpu=5) == [] and len(started) == len(jobs)
-    order = [n for n, _, _ in started]; assert [n.startswith('train_') for n in order[:22]] == [True] * 22 and not any('oral' in n for n in order[:22]) and {g for _, g, _ in started[:22]} == set(PQ.GPUS) and max(n for _, g, n in started if g is not None) <= 5
+    assert Q.run_queue(jobs, list(PQ.GPUS), str(tmp_path / 'log'), poll=0, per_gpu=5, alone=True) == [] and len(started) == len(jobs)
+    order = [n for n, _, _ in started]; assert [n.startswith('train_') for n in order[:22]] == [True] * 22 and not any('oral' in n for n in order[:22]) and {g for _, g, _ in started[:22]} == set(PQ.GPUS)
+    assert max(n for name, g, n in started if g is not None and name.startswith('train_')) <= 5 and max(n for _, g, n in started if g is not None) <= 6
     checks = [i for i, n in enumerate(order) if n.startswith('check_') and 'joint' in n]; assert max(checks) < min(i for i, n in enumerate(order) if n.startswith('train_') and 'oral' in n)
+
+
+def test_a_crashed_check_is_repeated_a_verdict_is_not_and_the_queue_ends(tmp_path, monkeypatch):
+    """Two trainings and their checks. The check of a crashes once and is repeated; that of b finds that b does not learn, which stays a failure; c dies twice, so what waits for it is
+    given up. Nothing hangs."""
+    f = lambda n: str(tmp_path / n / 'DONE'); ck = lambda n: str(tmp_path / n / 'checkpoint_epoch_20.pth'); chk = lambda n: str(tmp_path / n / 'check.json'); count = {}
+    jobs = [dict(name=f'train_{n}', train=True, needs=[], out=f(n), cmd=lambda g: ['x']) for n in 'abc'] + [dict(name=f'check_{n}', small=True, needs=[ck(n)], out=chk(n), cmd=lambda g: ['x']) for n in 'abcd']
+    jobs += [dict(name='train_d', train=True, needs=[chk(n) for n in 'abc'], out=f('d'), cmd=lambda g: ['x'])]
+    for j in jobs:
+        j['cmd'] = lambda g, j=j: [j['name'], j['out']]
+
+    class Proc:
+        def __init__(self, cmd, **k):
+            self.name, self.out, self.pid = cmd[1], cmd[2], 10 ** 7 + sum(count.values()); count[self.name] = count.get(self.name, 0) + 1
+
+        def poll(self):
+            ok = self.name != 'train_c' and not (self.name == 'check_a' and count['check_a'] == 1); os.makedirs(os.path.dirname(self.out), exist_ok=True)
+            if ok:
+                [open(p, 'w').close() for p in [self.out] + [os.path.join(os.path.dirname(self.out), 'checkpoint_epoch_20.pth')] * self.name.startswith('train')]
+            self.returncode = 0 if ok and self.name != 'check_b' else 1; return self.returncode
+    monkeypatch.setattr(Q.subprocess, 'Popen', Proc); monkeypatch.setattr(Q.subprocess, 'run', lambda cmd, **k: SimpleNamespace(returncode=0, stdout=''))
+    assert sorted(Q.run_queue(jobs, [2], str(tmp_path / 'log'), poll=0, per_gpu=1, alone=True)) == ['check_b', 'train_c']
+    assert count == dict(train_a=1, train_b=1, train_c=2, check_a=2, check_b=1)
