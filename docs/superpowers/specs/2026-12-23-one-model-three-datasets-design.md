@@ -219,3 +219,8 @@ the same. On persons who take no part: fold 1 B_W -0.9 %, regressor -0.4 %; fold
 that would have been a choice made after seeing B against D.
 
 **Ruling 10, what the freeze refuses.** A network without a passed check at epoch 20 (21 for the control), and one whose checkpoints are not the very files on which it was checked and its epoch was chosen. If trainings have to be repeated, their whole run folders are moved away first.
+
+**Ruling 11 (2026-12-25), the trainings were interrupted once, for a server update.** Written after they went on and before any epoch of a joint run was chosen or any test cube scored. On 2026-12-25 between 05:38 and 05:52 UTC every running training was stopped right after a complete checkpoint: 9 of the 34 had finished, the joint regressors
+stood at epoch 77-82, the joint diffusion networks at 66-73, the four oral specialists of fold 2 at 61-73 (all of 100), three of the four controls at 237, 240 and 294 (of 300). At 23:49 UTC the 25 others went on from these checkpoints with the same frozen code, arguments, optimizer and schedule; what a run had begun of the next epoch is discarded and trained again.
+The GPU driver changed from 615.71.09 to 615.71.10, torch stayed 2.8.0+cu126. All checkpoints had the same sha256 after the update as before. Every run was stopped by the same rule and none by its loss. Tried before on one small training of each method (4 epochs, stopped after the second): at the end no weight
+differed from the uninterrupted run by more than 0.003; the two runs differed already in epoch 1, before the stop (loss 1.0752 and 1.0743 for one method), because these GPUs do not repeat a training exactly.
