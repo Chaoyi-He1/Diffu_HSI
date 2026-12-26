@@ -716,3 +716,5 @@ $PY docs/analysis/phase3_page/build_page.py --lang zh
 | 记录 | 花和 HSI-Drive：`sensor/eval/p6_*.json`（418 份）；口腔：`results/residual_warmstart/p6/eval/`（231 份，**只在磁盘上，不得提交**） |
 | 报告 | `sensor/report__p6_one_model.json`（只生成一次） |
 | 独立核查、日志 | `Diffu_results/logs_p6/check/`、`Diffu_results/logs_p6/score/`（只在磁盘上） |
+
+给外行看的结论页 `docs/conclusion_report.zh.html` 和线上版本已在 12-26 加入本阶段的结果（最上面三条结论、“一个模型管三类”的图和误差表）；数字来自 `report__p6_one_model.json`，更新前由另外的检查员核对过两轮，没有在浏览器里看过版面。技术结果页 `docs/phase3cd_results.zh.html` 没有改。
