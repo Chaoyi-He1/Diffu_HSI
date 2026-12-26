@@ -1,6 +1,6 @@
 # Phase 6: one model for three datasets (flowers, HSI-Drive, oral), the networks of Phase 5
 
-**State: approved by the user on 2026-12-24 ("同意，开始"), after the draft of commit d77f928. Later changes are rulings, at the end.** The user chose on 2026-12-23: train one model on the training patches of all three datasets, score it on the test cubes of each dataset separately, and score the models of one dataset on the other two as an addition ("可以").
+**State: approved by the user on 2026-12-24 ("同意，开始"), after the draft of commit d77f928. Later changes are rulings, at the end.** Results: `docs/superpowers/plans/2026-12-26-one-model-three-datasets-RESULTS.md`. Oral data: ODSI-DB, Hyttinen et al., Applied Sciences 10(20):7246, 2020; Zenodo 13980878; CC BY-NC-SA 4.0. The user chose on 2026-12-23: train one model on the training patches of all three datasets, score it on the test cubes of each dataset separately, and score the models of one dataset on the other two as an addition ("可以").
 This also ends the pause of the oral dataset; it replaces sections 3 to 5 of `2026-12-21-oral-dataset-design.md`, whose networks are out of date. A first draft was checked by three independent reviews (statistics, code, data); section 10 says what they changed.
 
 ## 1. Question

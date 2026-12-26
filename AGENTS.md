@@ -41,7 +41,8 @@ agent must not break.
 ## Commands
 
 ```bash
-# tests: CPU, about 4 minutes, 626 passed (dataset-marked tests skip when the HFD data is absent)
+# tests: CPU, about 12 minutes in one process, 1,103 passed on 2026-12-26 (dataset-marked tests skip when the HFD data is absent);
+# tests/test_eval_harness.py::test_yswap_one_step_defaults_and_refuses_the_results_tree fails since before Phase 6 and was deselected
 CUDA_VISIBLE_DEVICES= OMP_NUM_THREADS=4 python -m pytest tests -q -p no:cacheprovider
 ```
 

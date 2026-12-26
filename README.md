@@ -1,5 +1,9 @@
 # Hyperspectral Diffusion Models with VAE Compression
 
+> **Current work** (reconstruction from a simulated 30-state sensor, diffusion priors against regression) is described in [`docs/HANDOFF.md`](docs/HANDOFF.md); results are in [`docs/superpowers/plans`](docs/superpowers/plans). The text below describes the older VAE pipeline.
+>
+> **Data.** Phase 6 uses oral images of **ODSI-DB**: Hyttinen et al., *Applied Sciences* 10(20):7246, 2020; Zenodo record [13980878](https://zenodo.org/records/13980878); licence [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). No image, patch or reconstruction of it is part of this repository.
+
 This repository contains a comprehensive implementation of diffusion models for hyperspectral image generation, including both full-resolution and VAE-compressed latent space approaches inspired by Stable Diffusion.
 
 ## 📋 Overview

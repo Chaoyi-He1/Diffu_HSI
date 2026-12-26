@@ -153,7 +153,7 @@ unchanged sensor. On the training sensor it was 3 % more accurate than the best 
 - Simulated readings only; the response and the noise level are known exactly; white Gaussian noise. Nothing was tested with an error in them.
 - Changed sensors: flowers only, apart from device 2. One cube per class. HSI-Drive: 12 recording runs, whose numbers follow directly on those of training runs with other scene codes.
 - One network size and training recipe per method, all of this project; no published reconstruction network was compared.
-- **One model per dataset.** Nothing here says how one model does on several datasets.
+- **One model per dataset.** Nothing here says how one model does on several datasets (measured in Phase 6: `2026-12-26-one-model-three-datasets-RESULTS.md`).
 - The seeds were trained from different commits with equivalent code (B_W flowers: b3798ec, 0fc18e9, 5136d42 x 3; HSI-Drive: 0d08fa7, 0fc18e9, 5136d42 x 3; D_W: 2f359de x 2, 8407ae3, 5136d42 x 2; D_WA: 5136d42, 9784742 x 4; D_WR: 0fc18e9 x 3, 5136d42 x 2; checked before the freeze). The epoch files of D_W's seeds 42-44
   hold only the number of cubes; an auditor recomputed them with the same result.
 - Between the runs B_W varies by 0.15 to 0.2 %, the regressors with the additions by 0.3 to 0.7 %.
