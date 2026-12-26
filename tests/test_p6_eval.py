@@ -146,9 +146,9 @@ def chosen(s, g, epoch):
     """The epoch file of a network: that of Phase 6, or Phase 5's for its specialists."""
     d, run = s['run'](D6.run_name(g)), D6.run_name(g); shas = {w: dict(sha256=file_sha256(D6.part_file(g.kind, w, 42))) for w in D6.worlds_of(g)} if g.kind == 'D' else {}
     if D6.is_new(g):
-        at, early = SEL6.check_at(g), f'{d}/checkpoint_epoch_{SEL6.check_at(g)}.pth'; open(early, 'w').write(run); of = dict(group=D6.name_of(g), run=run); put = lambda path, r: open(path, 'w').write(json.dumps(r))
-        put(SEL6.check_file(g), dict(of, epoch=at, learns=True, checkpoint_sha256=file_sha256(early)))
-        return put(f'{d}/epoch_p6.json', dict(of, epoch=epoch, part=shas, checkpoint_sha256=file_sha256(f'{d}/checkpoint_epoch_{epoch}.pth')))
+        at = SEL6.check_at(g); of = dict(group=D6.name_of(g), run=run, part=shas, loss={str(at): dict(x=0.5 + g.seed / 1000)}, start=dict(x=1.0), files_sha256=dict(x='y'), prior_sha256='z')
+        put = lambda path, r: open(path, 'w').write(json.dumps(r)); put(SEL6.check_file(g), dict(of, epoch=at, learns=True, checkpoint_sha256='of the file with the state of the optimizer'))
+        return put(f'{d}/epoch_p6.json', dict(of, epoch=epoch, checkpoint_sha256=file_sha256(f'{d}/checkpoint_epoch_{epoch}.pth')))
     json.dump(dict(run=run, epoch=epoch), open(f'{d}/epoch_clean.json', 'w'))
     if g.kind == 'D':                            # the epoch that the bare network was given is another one, and not the one that Phase 6 uses
         json.dump(dict(run=run, epoch=epoch + 1), open(f'{d}/epoch_clean.json', 'w'))
@@ -351,7 +351,7 @@ def test_what_is_not_frozen(phase6, what, match):
     elif what == 'trained again':                # the same training in the same folder, with other weights; its epoch file is the old one
         p = f"{dir_of('B_S_f0_s42')}/checkpoint_epoch_7.pth"; ck = torch.load(p, weights_only=False); k = next(iter(ck['model_state_dict'])); ck['model_state_dict'][k] += 1; torch.save(ck, p)
     elif what == 'early epochs of another training':
-        open(f"{dir_of('D_1_O0_s42')}/checkpoint_epoch_20.pth", 'a').write('x')
+        p = SEL6.check_file(G('D_1_O0_s42')); r = read(p); r['loss']['20']['x'] = np.nextafter(r['loss']['20']['x'], 1.0); open(p, 'w').write(json.dumps(r))
     else:
         os.remove(f"{dir_of('B_P_f0_s42')}/epoch_p6.json")
     P.sha.cache_clear()

@@ -347,3 +347,19 @@ def test_the_floor_with_the_lower_error_wins_once(data, runs, monkeypatch):
     W = [ds[i] for i in range(2)]; want = np.exp(np.mean([np.log(50 * np.sqrt(np.mean((np.clip(b['x0_hat'], -1, 1) - b['x']) ** 2))) for b in W])); assert r['rmse_pct']['0.004']['V']['device1_30'] == pytest.approx(want, rel=1e-5)
     with pytest.raises(FileExistsError):
         FP.main(args)
+
+
+def test_a_checked_run_is_confirmed_after_its_checkpoints_were_made_light(runs, monkeypatch):
+    """The check reads the newest checkpoint, which still has the optimizer's state; the training then rewrites that file without it. Other weights at that epoch are still found."""
+    from main_2d_residual_fsdp import lighten_checkpoints
+    g = D6.parse('B_S_f0_s42'); d = runs.add('B_S_f0_s42', (0.5, 0.25, 0.125)); monkeypatch.setattr(PE, 'check_at', lambda g: 3); p = d / 'checkpoint_epoch_3.pth'
+    size = lambda net: max(float(x.abs().max()) for k, x in net.state_dict().items() if k == last); last = [k for k in network('uncond_w3', 1.0) if k.endswith('bias')][-1]
+    monkeypatch.setattr(PE.SEL, 'diffusion_loss', lambda meta, s, *a: lambda net: 2.0 if net is WD.zero_net else 1.0 + size(net)); runs.main('B_S_f0_s42', '--check_epoch', '3')
+    before = file_sha256(str(p)); ck = torch.load(p, weights_only=False); torch.save(dict(ck, epoch=3), d / 'checkpoint_epoch_4.pth'); lighten_checkpoints(str(d)); runs.main('B_S_f0_s42')
+    r = read(d / 'epoch_p6.json'); of = lambda: dict(epoch=3, sha256=file_sha256(str(p))); assert read(d / 'check_epoch3.json')['checkpoint_sha256'] == before != r['checkpoint_sha256'] and r['epoch'] == 3
+    PE.confirm(g, of())
+    with pytest.raises(ValueError, match='not the ones on which it was checked'):
+        PE.confirm(g, dict(of(), sha256=before))
+    os.remove(d / 'epoch_p6.json'); ck['model_state_dict'][last] += 1e-6; del ck['optimizer_state_dict']; torch.save(ck, p); runs.main('B_S_f0_s42')
+    with pytest.raises(ValueError, match='not the ones on which it was checked'):
+        PE.confirm(g, of())

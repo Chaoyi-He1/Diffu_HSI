@@ -71,15 +71,17 @@ def selected(group):
 
 
 def confirm(g, checkpoint):
-    """Before a network is frozen: it learned, and `checkpoint` (epoch, sha256) is the very file its epoch was chosen on, not that of another training in the same folder."""
+    """Before a network is frozen: it learned, and `checkpoint` (epoch, sha256) is the very file its epoch was chosen on, not that of another training in the same folder. That the check saw the
+    same training is told by its loss, which the choice computed again on the same cubes and draws: equal to the last bit. The sha256 of the checked file cannot tell it, because the check ran
+    before the training rewrote that file without the optimizer's state (--light_checkpoints; ruling 12)."""
     with open(check_file(g)) as f:
         c = json.load(f)
     if (c['group'], c['run'], c['epoch'], c['learns']) != (D6.name_of(g), D6.run_name(g), check_at(g), True):
         raise ValueError(f"{check_file(g)}: {D6.name_of(g)} did not pass the check at epoch {check_at(g)} (learns: {c['learns']}); this needs a ruling (spec, section 5)")
     with open(epoch_file(g)) as f:
         r = json.load(f)
-    now = file_sha256(os.path.join(SEL.run_dir(D6.run_name(g)), f'checkpoint_epoch_{check_at(g)}.pth'))
-    if (r['epoch'], r['checkpoint_sha256'], c['checkpoint_sha256']) != (checkpoint['epoch'], checkpoint['sha256'], now):
+    seen = lambda q: [q['loss'][str(check_at(g))], *(q[k] for k in ('start', 'part', 'files_sha256', 'prior_sha256'))]
+    if (r['epoch'], r['checkpoint_sha256']) != (checkpoint['epoch'], checkpoint['sha256']) or seen(c) != seen(r):
         raise ValueError(f'{D6.run_name(g)}: its checkpoints are not the ones on which it was checked and its epoch chosen')
 
 
