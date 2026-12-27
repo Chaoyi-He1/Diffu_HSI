@@ -31,7 +31,7 @@ from scripts.sensor import queue_phase3cd as Q
 from scripts.sensor import spatial_records as N
 
 CPU = torch.device('cpu')
-BASE = '9ddf1ff'                                 # the last commit without --joint
+BASE = 'f69e382'                                 # the last commit without --joint
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SETS, TURNS = ('F', 'V', 'O0'), dict(F='square', V='mirror', O0='mirror')
 REGRESS = dict(augment_cubes=True, sequential_only=True)

@@ -718,3 +718,6 @@ $PY docs/analysis/phase3_page/build_page.py --lang zh
 | 独立核查、日志 | `Diffu_results/logs_p6/check/`、`Diffu_results/logs_p6/score/`（只在磁盘上） |
 
 给外行看的结论页 `docs/conclusion_report.zh.html` 和线上版本已在 12-26 加入本阶段的结果（最上面三条结论、“一个模型管三类”的图和误差表）；数字来自 `report__p6_one_model.json`，更新前由另外的检查员核对过两轮，没有在浏览器里看过版面。技术结果页 `docs/phase3cd_results.zh.html` 没有改。
+
+**12-27 收尾：** 用户确认扩散这部分做完，目前没有排着的训练或评测；上面“接下来”里的几项只是可选，没有计划。推送前按用户的要求，把 40 份 `w1_*` 记录里的服务器路径改成了仓库内的相对路径（数值没有变），因此从 `c14a749` 起的 27 个提交换了编号。
+记录里的 `git_head`、规格、结果说明和本文件写的仍是旧编号，新旧对照见 `docs/commit_map_2026-12-27.md`。推送之前已经在 GitHub 上的旧记录里仍有服务器路径，没有改。
