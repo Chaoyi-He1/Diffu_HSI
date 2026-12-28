@@ -6,7 +6,7 @@ been pushed, so that commit and the 26 after it were written again and have new 
 
 - Nothing else changed: the same files, authors, dates and messages. Only the path strings of these 40 records differ; no number in them does.
 - Text and records written earlier keep the **old** numbers: `git_head` in the records of Phases 5 and 6 and in the frozen networks, the
-  specs, the RESULTS files, HANDOFF, the conclusion page, and two commit messages. Look them up in the left column.
+  specs, the RESULTS files, HANDOFF, and two commit messages. Look them up in the left column. The conclusion page has the new ones.
 - Earlier commits (up to `f1e5119`) keep their numbers.
 
 | Old | New | Commit |
